@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 // ErrUnknownTool is returned when a tool call references a tool not in the tool map.

@@ -23,9 +23,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/zendev-sh/goai/provider"
-	"github.com/zendev-sh/goai/provider/anthropic"
-	"github.com/zendev-sh/goai/provider/openai"
+	"github.com/tenjinfactory/goai/provider"
+	"github.com/tenjinfactory/goai/provider/anthropic"
+	"github.com/tenjinfactory/goai/provider/openai"
 )
 
 var (

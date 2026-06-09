@@ -21,11 +21,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/zendev-sh/goai"
-	"github.com/zendev-sh/goai/internal/gemini"
-	"github.com/zendev-sh/goai/internal/httpc"
-	"github.com/zendev-sh/goai/internal/sse"
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai"
+	"github.com/tenjinfactory/goai/internal/gemini"
+	"github.com/tenjinfactory/goai/internal/httpc"
+	"github.com/tenjinfactory/goai/internal/sse"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 // Compile-time interface compliance checks.

@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 func TestChat_Generate(t *testing.T) {

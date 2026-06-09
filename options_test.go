@@ -7,7 +7,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 func TestDefaultOptions(t *testing.T) {

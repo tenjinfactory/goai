@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 // chatNDJSON writes one NDJSON line (one JSON object) per response chunk as

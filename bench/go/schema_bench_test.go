@@ -3,7 +3,7 @@ package bench
 import (
 	"testing"
 
-	"github.com/zendev-sh/goai"
+	"github.com/tenjinfactory/goai"
 )
 
 type BenchmarkProduct struct {

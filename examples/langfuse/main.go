@@ -23,9 +23,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/zendev-sh/goai"
-	"github.com/zendev-sh/goai/observability/langfuse"
-	"github.com/zendev-sh/goai/provider/google"
+	"github.com/tenjinfactory/goai"
+	"github.com/tenjinfactory/goai/observability/langfuse"
+	"github.com/tenjinfactory/goai/provider/google"
 )
 
 func main() {

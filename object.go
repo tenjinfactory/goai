@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 // osStderr holds os.Stderr at package level so ObjectStream methods can write to

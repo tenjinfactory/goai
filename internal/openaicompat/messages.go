@@ -3,12 +3,15 @@ package openaicompat
 import (
 	"strings"
 
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 // ConvertMessages converts provider.Message slice to OpenAI wire format.
 // The system prompt is prepended as the first message if non-empty.
+// Orphan tool-calls (no matching result) are patched before conversion so
+// all OpenAI-compat providers avoid the 400 a dangling tool_calls causes.
 func ConvertMessages(msgs []provider.Message, system string) []map[string]any {
+	msgs = provider.EnsureToolResultPairing(msgs)
 	result := make([]map[string]any, 0, len(msgs)+1)
 
 	if system != "" {

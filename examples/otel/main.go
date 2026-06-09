@@ -18,9 +18,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/zendev-sh/goai"
-	goaiotel "github.com/zendev-sh/goai/observability/otel"
-	"github.com/zendev-sh/goai/provider/google"
+	"github.com/tenjinfactory/goai"
+	goaiotel "github.com/tenjinfactory/goai/observability/otel"
+	"github.com/tenjinfactory/goai/provider/google"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/stdout/stdouttrace"

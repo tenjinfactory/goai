@@ -15,7 +15,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/zendev-sh/goai/mcp"
+	"github.com/tenjinfactory/goai/mcp"
 )
 
 func main() {

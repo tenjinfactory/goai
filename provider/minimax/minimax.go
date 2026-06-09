@@ -15,8 +15,8 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/zendev-sh/goai/provider"
-	"github.com/zendev-sh/goai/provider/anthropic"
+	"github.com/tenjinfactory/goai/provider"
+	"github.com/tenjinfactory/goai/provider/anthropic"
 )
 
 // Compile-time interface compliance checks.

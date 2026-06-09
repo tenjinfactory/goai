@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 // mockEmbeddingModel implements provider.EmbeddingModel for testing.

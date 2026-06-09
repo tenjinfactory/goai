@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zendev-sh/goai"
-	"github.com/zendev-sh/goai/internal/openaicompat"
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai"
+	"github.com/tenjinfactory/goai/internal/openaicompat"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 // errorReader is an io.ReadCloser that returns an error on Read.

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 // EmbedResult is the result of a single embedding generation.

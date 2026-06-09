@@ -34,9 +34,9 @@ import (
 	"net/http"
 	"strings"
 
-	goai "github.com/zendev-sh/goai"
-	"github.com/zendev-sh/goai/internal/sse"
-	"github.com/zendev-sh/goai/provider"
+	goai "github.com/tenjinfactory/goai"
+	"github.com/tenjinfactory/goai/internal/sse"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 // Compile-time interface compliance checks.

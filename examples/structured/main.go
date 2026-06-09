@@ -14,8 +14,8 @@ import (
 	"log"
 	"os"
 
-	"github.com/zendev-sh/goai"
-	"github.com/zendev-sh/goai/provider/google"
+	"github.com/tenjinfactory/goai"
+	"github.com/tenjinfactory/goai/provider/google"
 )
 
 type Recipe struct {

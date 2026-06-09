@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/zendev-sh/goai"
-	"github.com/zendev-sh/goai/provider/nvidia"
+	"github.com/tenjinfactory/goai"
+	"github.com/tenjinfactory/goai/provider/nvidia"
 )
 
 func main() {

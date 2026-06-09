@@ -17,7 +17,7 @@ import (
 	"log"
 	"os"
 
-	"github.com/zendev-sh/goai/mcp"
+	"github.com/tenjinfactory/goai/mcp"
 )
 
 func main() {

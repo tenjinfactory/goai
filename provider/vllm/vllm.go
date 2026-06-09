@@ -8,8 +8,8 @@ package vllm
 import (
 	"net/http"
 
-	"github.com/zendev-sh/goai/provider"
-	"github.com/zendev-sh/goai/provider/compat"
+	"github.com/tenjinfactory/goai/provider"
+	"github.com/tenjinfactory/goai/provider/compat"
 )
 
 const defaultBaseURL = "http://localhost:8000/v1"

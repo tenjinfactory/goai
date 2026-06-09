@@ -35,13 +35,13 @@ import (
 	"os"
 	"time"
 
-	"github.com/zendev-sh/goai"
-	"github.com/zendev-sh/goai/provider"
-	"github.com/zendev-sh/goai/provider/anthropic"
-	"github.com/zendev-sh/goai/provider/azure"
-	"github.com/zendev-sh/goai/provider/bedrock"
-	"github.com/zendev-sh/goai/provider/google"
-	"github.com/zendev-sh/goai/provider/openai"
+	"github.com/tenjinfactory/goai"
+	"github.com/tenjinfactory/goai/provider"
+	"github.com/tenjinfactory/goai/provider/anthropic"
+	"github.com/tenjinfactory/goai/provider/azure"
+	"github.com/tenjinfactory/goai/provider/bedrock"
+	"github.com/tenjinfactory/goai/provider/google"
+	"github.com/tenjinfactory/goai/provider/openai"
 )
 
 func main() {

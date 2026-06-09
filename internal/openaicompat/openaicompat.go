@@ -13,9 +13,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/zendev-sh/goai"
-	"github.com/zendev-sh/goai/internal/sse"
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai"
+	"github.com/tenjinfactory/goai/internal/sse"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 // openAIKnownKeys lists provider option keys that applyProviderOptions handles
@@ -52,6 +52,10 @@ type RequestConfig struct {
 
 	// ExtraBody contains provider-specific fields to merge into the request body.
 	ExtraBody map[string]any
+
+	// OmitToolStrict suppresses the "strict" field on function tool objects.
+	// Set for providers on standard (non-beta) endpoints that do not honor strict.
+	OmitToolStrict bool
 }
 
 // BuildRequest creates a standard OpenAI chat/completions request body.
@@ -114,7 +118,7 @@ func BuildRequest(params provider.GenerateParams, modelID string, streaming bool
 					"description": t.Description,
 					"parameters":  schema,
 				}
-				if structuredOutputs {
+				if structuredOutputs && !cfg.OmitToolStrict {
 					fn["strict"] = strictJSON
 				}
 				tools[i] = map[string]any{

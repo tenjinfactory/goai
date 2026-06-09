@@ -5,8 +5,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/zendev-sh/goai"
-	"github.com/zendev-sh/goai/provider/openai"
+	"github.com/tenjinfactory/goai"
+	"github.com/tenjinfactory/goai/provider/openai"
 )
 
 func measureHeap() uint64 {

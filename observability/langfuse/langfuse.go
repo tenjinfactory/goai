@@ -38,8 +38,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zendev-sh/goai"
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 // TracingOption configures WithTracing.

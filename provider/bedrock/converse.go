@@ -11,8 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/zendev-sh/goai/internal/httpc"
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/internal/httpc"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 // bedrockDocumentCounter generates unique fallback document names.

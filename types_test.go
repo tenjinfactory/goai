@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 func TestNewTool_SchemaAndExecute(t *testing.T) {

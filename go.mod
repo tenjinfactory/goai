@@ -1,4 +1,4 @@
-module github.com/zendev-sh/goai
+module github.com/tenjinfactory/goai
 
 go 1.25.0
 

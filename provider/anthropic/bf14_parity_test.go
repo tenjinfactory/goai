@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 // --- BF.14 Item 1: firstDelta JSON wrapping for code execution tools ---

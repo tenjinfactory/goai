@@ -5,8 +5,8 @@ import (
 	"io"
 	"sync"
 
-	"github.com/zendev-sh/goai/internal/sse"
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/internal/sse"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 // NewSSEStream sets up a standard SSE streaming pipeline for OpenAI-compatible

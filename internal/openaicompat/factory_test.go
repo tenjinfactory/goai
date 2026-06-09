@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 type roundTripperFunc func(*http.Request) (*http.Response, error)

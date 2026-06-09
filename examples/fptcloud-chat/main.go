@@ -14,8 +14,8 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/zendev-sh/goai"
-	"github.com/zendev-sh/goai/provider/fptcloud"
+	"github.com/tenjinfactory/goai"
+	"github.com/tenjinfactory/goai/provider/fptcloud"
 )
 
 func main() {

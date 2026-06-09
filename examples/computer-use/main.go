@@ -25,10 +25,10 @@ import (
 	"os"
 	"time"
 
-	"github.com/zendev-sh/goai"
-	"github.com/zendev-sh/goai/provider"
-	"github.com/zendev-sh/goai/provider/anthropic"
-	"github.com/zendev-sh/goai/provider/bedrock"
+	"github.com/tenjinfactory/goai"
+	"github.com/tenjinfactory/goai/provider"
+	"github.com/tenjinfactory/goai/provider/anthropic"
+	"github.com/tenjinfactory/goai/provider/bedrock"
 )
 
 func main() {

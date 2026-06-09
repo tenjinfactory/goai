@@ -14,8 +14,8 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/zendev-sh/goai"
-	"github.com/zendev-sh/goai/provider/cloudflare"
+	"github.com/tenjinfactory/goai"
+	"github.com/tenjinfactory/goai/provider/cloudflare"
 )
 
 func main() {

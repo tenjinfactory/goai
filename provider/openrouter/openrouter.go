@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/zendev-sh/goai/internal/openaicompat"
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/internal/openaicompat"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 const defaultBaseURL = "https://openrouter.ai/api/v1"
@@ -84,7 +84,7 @@ func Chat(modelID string, opts ...Option) provider.LanguageModel {
 // Requested per https://openrouter.ai/docs/api-reference/overview#headers
 func mergeHeaders(user map[string]string) map[string]string {
 	merged := map[string]string{
-		"HTTP-Referer": "https://github.com/zendev-sh/goai",
+		"HTTP-Referer": "https://github.com/tenjinfactory/goai",
 		"X-Title":      "goai",
 	}
 	for k, v := range user {

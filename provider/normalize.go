@@ -13,6 +13,15 @@ func NormalizeToolMessages(msgs []Message) []Message {
 	return msgs
 }
 
+// EnsureToolResultPairing repairs orphan tool-calls (assistant messages with
+// tool-call parts that have no matching tool-result in subsequent messages)
+// by injecting a synthetic "Tool execution aborted" result for each gap.
+// Safe to apply on any OpenAI-compatible provider: a dangling tool_calls
+// entry causes a 400 from DeepSeek and most other providers.
+func EnsureToolResultPairing(msgs []Message) []Message {
+	return ensureToolResultPairing(msgs)
+}
+
 // ensureToolResultPairing ensures every assistant message with tool-call parts
 // has matching tool-result parts in following messages. Injects synthetic
 // "Tool execution aborted" results for orphaned tool-calls.

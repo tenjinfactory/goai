@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zendev-sh/goai/provider"
-	"github.com/zendev-sh/goai/provider/openai"
+	"github.com/tenjinfactory/goai/provider"
+	"github.com/tenjinfactory/goai/provider/openai"
 )
 
 // okJSON is a standard successful JSON response for the Responses API.

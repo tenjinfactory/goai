@@ -3,7 +3,7 @@ package google
 import (
 	"strings"
 
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 // Tools provides factory functions for Google provider-defined tools.

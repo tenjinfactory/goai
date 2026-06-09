@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zendev-sh/goai"
-	"github.com/zendev-sh/goai/provider/azure"
+	"github.com/tenjinfactory/goai"
+	"github.com/tenjinfactory/goai/provider/azure"
 )
 
 func TestE2E_AzureClaude_Opus_ComputerUse(t *testing.T) {

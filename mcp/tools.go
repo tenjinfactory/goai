@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	goai "github.com/zendev-sh/goai"
+	goai "github.com/tenjinfactory/goai"
 )
 
 // ConvertTools converts MCP tools to GoAI tools for use with GenerateText

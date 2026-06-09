@@ -3,7 +3,7 @@ package goai
 import (
 	"testing"
 
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 func TestApplyCaching_SystemMessages(t *testing.T) {

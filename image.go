@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 // GenerateImage generates images from a text prompt using the given model.

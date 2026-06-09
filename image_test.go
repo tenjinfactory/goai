@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 type mockImageModel struct {

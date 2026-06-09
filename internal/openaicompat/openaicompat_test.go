@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zendev-sh/goai/internal/sse"
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/internal/sse"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 // errorReader is an io.Reader that returns an error after some data.
@@ -234,8 +234,9 @@ func TestConvertMessages_AssistantWithToolCalls(t *testing.T) {
 	}
 	result := ConvertMessages(msgs, "")
 
-	if len(result) != 1 {
-		t.Fatalf("got %d messages, want 1", len(result))
+	// EnsureToolResultPairing injects a synthetic tool-result for the orphan call.
+	if len(result) != 2 {
+		t.Fatalf("got %d messages, want 2", len(result))
 	}
 	tcs := result[0]["tool_calls"].([]map[string]any)
 	if len(tcs) != 1 {
@@ -937,8 +938,9 @@ func TestConvertMessages_AssistantToolCallsNoText(t *testing.T) {
 	}
 	result := ConvertMessages(msgs, "")
 
-	if len(result) != 1 {
-		t.Fatalf("got %d messages, want 1", len(result))
+	// EnsureToolResultPairing injects a synthetic tool-result for the orphan call.
+	if len(result) != 2 {
+		t.Fatalf("got %d messages, want 2", len(result))
 	}
 	// Should have null content (not empty string) and tool_calls.
 	// OpenAI requires content to be null or omitted when only tool_calls are present.
@@ -2253,8 +2255,9 @@ func TestConvertMessages_ToolCallsNoText(t *testing.T) {
 	}
 
 	result := ConvertMessages(msgs, "")
-	if len(result) != 1 {
-		t.Fatalf("expected 1 message, got %d", len(result))
+	// EnsureToolResultPairing injects a synthetic tool-result for the orphan call.
+	if len(result) != 2 {
+		t.Fatalf("expected 2 messages, got %d", len(result))
 	}
 
 	m := result[0]
@@ -2303,8 +2306,9 @@ func TestConvertMessages_AssistantReasoningRoundtrip(t *testing.T) {
 	}
 	result := ConvertMessages(msgs, "")
 
-	if len(result) != 1 {
-		t.Fatalf("got %d messages, want 1", len(result))
+	// EnsureToolResultPairing injects a synthetic tool-result for the orphan call.
+	if len(result) != 2 {
+		t.Fatalf("got %d messages, want 2", len(result))
 	}
 	m := result[0]
 

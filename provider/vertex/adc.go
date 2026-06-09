@@ -7,7 +7,7 @@ import (
 
 	"golang.org/x/oauth2/google"
 
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 // ADCTokenSource creates a TokenSource that uses Google Application Default Credentials.

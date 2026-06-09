@@ -1,6 +1,6 @@
 package openai
 
-import "github.com/zendev-sh/goai/provider"
+import "github.com/tenjinfactory/goai/provider"
 
 // Tools provides factory functions for OpenAI provider-defined tools.
 // These tools use OpenAI's built-in tool types via the Responses API.

@@ -11,8 +11,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/zendev-sh/goai/provider"
-	"github.com/zendev-sh/goai/provider/anthropic"
+	"github.com/tenjinfactory/goai/provider"
+	"github.com/tenjinfactory/goai/provider/anthropic"
 )
 
 // AnthropicChat creates a Bedrock language model that speaks Anthropic's

@@ -47,10 +47,10 @@ import (
 	"os"
 	"time"
 
-	"github.com/zendev-sh/goai"
-	"github.com/zendev-sh/goai/provider"
-	"github.com/zendev-sh/goai/provider/azure"
-	"github.com/zendev-sh/goai/provider/openai"
+	"github.com/tenjinfactory/goai"
+	"github.com/tenjinfactory/goai/provider"
+	"github.com/tenjinfactory/goai/provider/azure"
+	"github.com/tenjinfactory/goai/provider/openai"
 )
 
 func main() {

@@ -20,7 +20,7 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/zendev-sh/goai/mcp"
+	"github.com/tenjinfactory/goai/mcp"
 )
 
 func main() {

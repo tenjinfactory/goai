@@ -17,9 +17,9 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/zendev-sh/goai"
-	"github.com/zendev-sh/goai/internal/httpc"
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai"
+	"github.com/tenjinfactory/goai/internal/httpc"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 // ChatModelConfig configures a chat language model backed by the OpenAI
@@ -70,6 +70,11 @@ type ChatModelConfig struct {
 	// WarnPromptCaching emits a one-line stderr warning when the caller sets
 	// GenerateParams.PromptCaching and the provider does not support it.
 	WarnPromptCaching bool
+
+	// OmitToolStrict suppresses the "strict" field on function tool objects.
+	// Set for providers that use the standard (non-beta) endpoint and do not
+	// honor the strict field — e.g. DeepSeek on api.deepseek.com.
+	OmitToolStrict bool
 }
 
 // NewChatModel returns a provider.LanguageModel backed by the shared
@@ -152,7 +157,8 @@ func (m *chatModel) DoGenerate(ctx context.Context, params provider.GeneratePara
 		return nil, err
 	}
 	body := BuildRequest(params, m.cfg.ModelID, false, RequestConfig{
-		ExtraBody: m.cfg.ExtraBody,
+		ExtraBody:      m.cfg.ExtraBody,
+		OmitToolStrict: m.cfg.OmitToolStrict,
 	})
 
 	resp, err := m.doHTTP(ctx, m.cfg.BaseURL+"/chat/completions", body)
@@ -176,6 +182,7 @@ func (m *chatModel) DoStream(ctx context.Context, params provider.GenerateParams
 	body := BuildRequest(params, m.cfg.ModelID, true, RequestConfig{
 		IncludeStreamOptions: m.cfg.IncludeStreamOptions,
 		ExtraBody:            m.cfg.ExtraBody,
+		OmitToolStrict:       m.cfg.OmitToolStrict,
 	})
 
 	resp, err := m.doHTTP(ctx, m.cfg.BaseURL+"/chat/completions", body)

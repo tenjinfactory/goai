@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 func TestEmbedding_SingleValue(t *testing.T) {

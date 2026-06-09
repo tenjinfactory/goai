@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/zendev-sh/goai/internal/openaicompat"
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/internal/openaicompat"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 const defaultAPIBase = "https://api.cloudflare.com/client/v4"

@@ -201,6 +201,8 @@ func ParseHTTPErrorWithHeaders(providerID string, statusCode int, body []byte, h
 	}
 
 	isRetryable := statusCode == http.StatusTooManyRequests ||
+		statusCode == http.StatusRequestTimeout ||
+		statusCode == http.StatusConflict ||
 		statusCode == http.StatusServiceUnavailable ||
 		statusCode >= 500
 

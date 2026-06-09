@@ -36,8 +36,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/zendev-sh/goai"
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai"
+	"github.com/tenjinfactory/goai/provider"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -46,7 +46,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-const tracerName = "github.com/zendev-sh/goai/observability/otel"
+const tracerName = "github.com/tenjinfactory/goai/observability/otel"
 
 // config holds the resolved configuration for a single tracing call.
 type config struct {

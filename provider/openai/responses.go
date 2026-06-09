@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/zendev-sh/goai"
-	"github.com/zendev-sh/goai/internal/sse"
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai"
+	"github.com/tenjinfactory/goai/internal/sse"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 // serverExecutedItemTypes lists Responses API output item types that the

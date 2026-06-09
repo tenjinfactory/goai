@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zendev-sh/goai"
-	"github.com/zendev-sh/goai/provider/openai"
+	"github.com/tenjinfactory/goai"
+	"github.com/tenjinfactory/goai/provider/openai"
 )
 
 // BenchmarkOverheadRawHTTP measures raw net/http against the mock server (baseline).

@@ -16,8 +16,8 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/zendev-sh/goai/internal/openaicompat"
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/internal/openaicompat"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 const baseURLTemplate = "https://api.runpod.ai/v2/%s/openai/v1"

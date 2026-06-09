@@ -3,7 +3,7 @@ package goai
 import (
 	"slices"
 
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 const cacheControlEphemeral = "ephemeral"

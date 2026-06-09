@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 // Option configures a generation call.

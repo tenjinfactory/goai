@@ -1,6 +1,6 @@
 package groq
 
-import "github.com/zendev-sh/goai/provider"
+import "github.com/tenjinfactory/goai/provider"
 
 // Tools provides factory functions for Groq provider-defined tools.
 // Matches Vercel AI SDK's groq.tools.

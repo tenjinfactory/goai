@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 // failingTokenSource is a TokenSource that always returns an error.

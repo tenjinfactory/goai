@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zendev-sh/goai"
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 // mockAnthropicServer returns a test server that speaks the Anthropic Messages API format.

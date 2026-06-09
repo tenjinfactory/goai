@@ -1,6 +1,6 @@
 package goai
 
-import "github.com/zendev-sh/goai/provider"
+import "github.com/tenjinfactory/goai/provider"
 
 // SystemMessage creates a system message with text content.
 func SystemMessage(text string) provider.Message {
