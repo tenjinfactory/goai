@@ -118,6 +118,18 @@ type GenerateParams struct {
 	// ToolChoice controls tool selection: "auto", "none", "required", or a specific tool name.
 	ToolChoice string
 
+	// ReasoningEffort selects the model's thinking/reasoning depth, expressed as
+	// one canonical scale that each provider translates to its own wire shape.
+	// Canonical values: "minimal" | "low" | "medium" | "high" | "max". The two
+	// sentinels are: "" — leave the provider default untouched (send no reasoning
+	// fields); "none" — explicitly disable thinking. Provider mappings: DeepSeek
+	// -> thinking={type:enabled} ONLY when on (DeepSeek ignores reasoning_effort,
+	// so it is not sent; "" and "none" send nothing); OpenRouter -> reasoning_effort
+	// (OpenRouter normalises it to the upstream model); OpenAI reasoning models ->
+	// reasoning_effort; Gemini -> thinkingConfig.thinkingLevel. Providers without a
+	// thinking control ignore it.
+	ReasoningEffort string
+
 	// ResponseFormat requests structured JSON output matching a schema.
 	// When set, providers apply their native JSON mode (OpenAI json_schema,
 	// Anthropic tool trick, Gemini responseMimeType+responseSchema).

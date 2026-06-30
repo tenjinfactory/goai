@@ -326,15 +326,20 @@ func (m *chatModel) buildRequest(params provider.GenerateParams) (geminiRequestB
 		genConfig["topK"] = *params.TopK
 	}
 
-	// Thinking config -- read from ProviderOptions, fall back to defaults.
-	// Only models that support thinking get a default thinkingConfig.
-	// Gemma models and older Gemini (1.5, 2.0) do NOT support thinking.
+	// Thinking config -- precedence: explicit ProviderOptions thinkingConfig >
+	// canonical ReasoningEffort > model default. Only thinking-capable models get
+	// a thinkingConfig; Gemma and older Gemini (1.5, 2.0) do NOT support thinking.
 	thinkingDisabled := false
 	if gopts != nil {
 		if tc, ok := gopts["thinkingConfig"].(map[string]any); ok {
 			genConfig["thinkingConfig"] = tc
 		} else if disabled, ok := gopts["thinkingConfig"].(bool); ok && !disabled {
 			thinkingDisabled = true
+		}
+	}
+	if _, hasTC := genConfig["thinkingConfig"]; !hasTC && !thinkingDisabled && params.ReasoningEffort != "" {
+		if tc := reasoningEffortThinkingConfig(m.id, params.ReasoningEffort); tc != nil {
+			genConfig["thinkingConfig"] = tc
 		}
 	}
 	if _, hasTC := genConfig["thinkingConfig"]; !hasTC && !thinkingDisabled && modelSupportsThinking(m.id) {
@@ -749,6 +754,63 @@ func extractGroundingSources(gm *groundingMetadata) []provider.Source {
 func modelSupportsThinking(modelID string) bool {
 	return strings.HasPrefix(modelID, "gemini-2.5") ||
 		strings.HasPrefix(modelID, "gemini-3")
+}
+
+// reasoningEffortThinkingConfig maps the canonical GenerateParams.ReasoningEffort
+// scale onto a Gemini thinkingConfig (thinkingLevel + includeThoughts). Returns
+// nil when the model has no thinkingLevel control (only Gemini 3.x exposes it;
+// 2.5 uses a token budget and is left to its default) or the effort value is
+// unrecognised.
+//
+// The mapping mirrors LiteLLM's _map_reasoning_effort_to_thinking_level:
+//   - gemini-3-*-flash expose a "minimal" level; other Gemini 3 models clamp
+//     "minimal" up to "low".
+//   - "medium" stays "medium" only on flash and gemini-3.1-pro-preview; other
+//     Gemini 3 models clamp it up to "high" (the level they actually support).
+//   - "max" has no Gemini equivalent and collapses to "high".
+//   - "none" requests the lowest available level — Gemini 3 cannot fully disable
+//     thinking — and is the only tier with includeThoughts=false.
+//
+// includeThoughts is true for every active tier (matching LiteLLM): asking for
+// reasoning depth should not silently suppress the thought output. Callers that
+// want depth without thought summaries override thinkingConfig via ProviderOptions.
+func reasoningEffortThinkingConfig(modelID, effort string) map[string]any {
+	lower := strings.ToLower(modelID)
+	if !strings.Contains(lower, "gemini-3") {
+		return nil
+	}
+	isFlash3 := strings.Contains(lower, "flash")
+	is31Pro := strings.Contains(lower, "gemini-3.1-pro-preview")
+	level := ""
+	include := true
+	switch effort {
+	case "minimal":
+		if isFlash3 {
+			level = "minimal"
+		} else {
+			level = "low"
+		}
+	case "low":
+		level = "low"
+	case "medium":
+		if isFlash3 || is31Pro {
+			level = "medium"
+		} else {
+			level = "high"
+		}
+	case "high", "max":
+		level = "high"
+	case "none":
+		include = false
+		if isFlash3 {
+			level = "minimal"
+		} else {
+			level = "low"
+		}
+	default:
+		return nil
+	}
+	return map[string]any{"thinkingLevel": level, "includeThoughts": include}
 }
 
 // mapFinishReason converts Gemini finish reasons to GoAI FinishReason.

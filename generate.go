@@ -639,6 +639,7 @@ func buildParams(opts options) provider.GenerateParams {
 		ProviderOptions:  maps.Clone(opts.ProviderOptions),
 		PromptCaching:    opts.PromptCaching,
 		ToolChoice:       opts.ToolChoice,
+		ReasoningEffort:  opts.ReasoningEffort,
 	}
 }
 

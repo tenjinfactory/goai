@@ -159,6 +159,7 @@ func (m *chatModel) DoGenerate(ctx context.Context, params provider.GeneratePara
 	body := BuildRequest(params, m.cfg.ModelID, false, RequestConfig{
 		ExtraBody:      m.cfg.ExtraBody,
 		OmitToolStrict: m.cfg.OmitToolStrict,
+		ProviderID:     m.cfg.ProviderID,
 	})
 
 	resp, err := m.doHTTP(ctx, m.cfg.BaseURL+"/chat/completions", body)
@@ -183,6 +184,7 @@ func (m *chatModel) DoStream(ctx context.Context, params provider.GenerateParams
 		IncludeStreamOptions: m.cfg.IncludeStreamOptions,
 		ExtraBody:            m.cfg.ExtraBody,
 		OmitToolStrict:       m.cfg.OmitToolStrict,
+		ProviderID:           m.cfg.ProviderID,
 	})
 
 	resp, err := m.doHTTP(ctx, m.cfg.BaseURL+"/chat/completions", body)

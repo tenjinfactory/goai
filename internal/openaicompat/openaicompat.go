@@ -56,6 +56,12 @@ type RequestConfig struct {
 	// OmitToolStrict suppresses the "strict" field on function tool objects.
 	// Set for providers on standard (non-beta) endpoints that do not honor strict.
 	OmitToolStrict bool
+
+	// ProviderID identifies the calling provider (e.g. "deepseek", "openrouter").
+	// BuildRequest uses it to translate GenerateParams.ReasoningEffort into the
+	// provider's native wire shape. Empty falls back to the OpenAI-style
+	// reasoning_effort field.
+	ProviderID string
 }
 
 // BuildRequest creates a standard OpenAI chat/completions request body.
@@ -76,11 +82,20 @@ func BuildRequest(params provider.GenerateParams, modelID string, streaming bool
 	}
 
 	// Messages
-	body["messages"] = ConvertMessages(params.Messages, params.System)
+	messages := ConvertMessages(params.Messages, params.System)
+	if cfg.ProviderID == "deepseek" && reasoningEnabled(params.ReasoningEffort) {
+		// DeepSeek thinking mode rejects the request ("The reasoning_content in
+		// the thinking mode must be passed back to the API") if a prior assistant
+		// message lacks reasoning_content. Backfill a single-space placeholder for
+		// any assistant turn missing it. Mirrors LiteLLM DeepSeekChatConfig
+		// ._fill_reasoning_content, guarded by thinking being active.
+		messages = withDeepSeekReasoningContent(messages)
+	}
+	body["messages"] = messages
 
 	// Extract structuredOutputs and strictJsonSchema once -- used by both tools and response format.
 	structuredOutputs := true // default true, matching Vercel
-	strictJSON := false      // default false, matching Vercel
+	strictJSON := false       // default false, matching Vercel
 	if v, ok := params.ProviderOptions["structuredOutputs"]; ok {
 		if b, ok := v.(bool); ok {
 			structuredOutputs = b
@@ -179,6 +194,11 @@ func BuildRequest(params provider.GenerateParams, modelID string, streaming bool
 	// Provider options passthrough -- maps known provider options to wire format,
 	// then passes through any remaining arbitrary fields.
 	applyProviderOptions(body, params.ProviderOptions)
+
+	// Reasoning effort -- translate the canonical scale into this provider's
+	// native wire shape. Runs after applyProviderOptions so the typed field is
+	// authoritative over any stray reasoning_effort passed via ProviderOptions.
+	applyReasoningEffort(body, params.ReasoningEffort, cfg.ProviderID)
 
 	// Response format (structured output / JSON mode).
 	if params.ResponseFormat != nil {
@@ -294,6 +314,76 @@ func applyProviderOptions(body map[string]any, opts map[string]any) {
 	}
 }
 
+// reasoningEnabled reports whether a canonical reasoning-effort value asks for
+// thinking to be ON. "" (provider default) and "none" (explicitly off) do not.
+func reasoningEnabled(effort string) bool {
+	return effort != "" && effort != "none"
+}
+
+// withDeepSeekReasoningContent returns a copy of messages with a single-space
+// reasoning_content backfilled on any assistant message that lacks it. DeepSeek
+// thinking mode requires reasoning_content to be echoed back on every assistant
+// turn of a multi-turn conversation; a missing field is a hard 400. Mirrors
+// LiteLLM DeepSeekChatConfig._fill_reasoning_content. Callers that preserve the
+// real reasoning_content (via PartReasoning) keep full multi-turn quality; the
+// placeholder only covers turns where none was retained.
+//
+// Copy-on-write per goai's no-input-mutation rule: only the assistant maps that
+// need the backfill are shallow-cloned; every other entry is passed through.
+func withDeepSeekReasoningContent(messages []map[string]any) []map[string]any {
+	out := make([]map[string]any, len(messages))
+	for i, m := range messages {
+		if m["role"] != "assistant" {
+			out[i] = m
+			continue
+		}
+		if rc, ok := m["reasoning_content"].(string); ok && rc != "" {
+			out[i] = m
+			continue
+		}
+		clone := make(map[string]any, len(m)+1)
+		for k, v := range m {
+			clone[k] = v
+		}
+		clone["reasoning_content"] = " "
+		out[i] = clone
+	}
+	return out
+}
+
+// applyReasoningEffort maps the canonical GenerateParams.ReasoningEffort scale
+// onto the calling provider's native chat/completions wire shape. This is the
+// one place that knows each provider's reasoning dialect, so callers express the
+// intent once (WithReasoningEffort) instead of hand-building request fields.
+//
+//   - "" leaves the body untouched (provider default).
+//   - DeepSeek: thinking is binary and opt-in. Enabled -> thinking={type:enabled}
+//     ONLY; DeepSeek ignores reasoning_effort, so it is not sent. "" and "none"
+//     send nothing (thinking stays off). Mirrors LiteLLM DeepSeekChatConfig,
+//     which pops reasoning_effort and forwards only thinking. Ref:
+//     https://api-docs.deepseek.com/guides/thinking_mode
+//   - OpenRouter: enabled -> reasoning_effort=<effort> forwarded verbatim;
+//     OpenRouter normalises it to whichever upstream model the route resolves
+//     to. "none" sends nothing. Mirrors LiteLLM OpenrouterConfig (pass-through).
+//     Ref: https://openrouter.ai/docs/use-cases/reasoning-tokens
+//   - default (OpenAI-style and other compat providers): enabled ->
+//     reasoning_effort=<effort>; "none" sends nothing.
+func applyReasoningEffort(body map[string]any, effort, providerID string) {
+	if !reasoningEnabled(effort) {
+		// "" (provider default) and "none" (explicitly off) both send no reasoning
+		// fields. DeepSeek/OpenRouter treat thinking as opt-in, so omitting the
+		// field is how it stays off — matching LiteLLM, which never emits an
+		// explicit disable for these providers.
+		return
+	}
+	switch providerID {
+	case "deepseek":
+		body["thinking"] = map[string]any{"type": "enabled"}
+	default: // openrouter, openai, and other OpenAI-compatible providers
+		body["reasoning_effort"] = effort
+	}
+}
+
 // streamResponse is the JSON structure of an OpenAI SSE data line.
 type streamResponse struct {
 	ID      string `json:"id"`
@@ -307,7 +397,11 @@ type streamResponse struct {
 			Role             string          `json:"role,omitempty"`
 			Content          json.RawMessage `json:"content,omitempty"`
 			ReasoningContent string          `json:"reasoning_content,omitempty"`
-			ToolCalls        []struct {
+			// Reasoning is OpenRouter's normalised reasoning field; other
+			// OpenAI-compatible providers use reasoning_content. Either may carry
+			// the model's thinking text.
+			Reasoning string `json:"reasoning,omitempty"`
+			ToolCalls []struct {
 				Index    int    `json:"index"`
 				ID       string `json:"id,omitempty"`
 				Type     string `json:"type,omitempty"`
@@ -445,9 +539,13 @@ func ParseStream(ctx context.Context, scanner *sse.Scanner, out chan<- provider.
 			}
 		}
 
-		// Reasoning content
-		if delta.ReasoningContent != "" {
-			if !provider.TrySend(ctx, out, provider.StreamChunk{Type: provider.ChunkReasoning, Text: delta.ReasoningContent}) {
+		// Reasoning content -- reasoning_content (DeepSeek/OpenAI-compat) or
+		// reasoning (OpenRouter); whichever the provider populated.
+		if reasoning := delta.ReasoningContent; reasoning != "" || delta.Reasoning != "" {
+			if reasoning == "" {
+				reasoning = delta.Reasoning
+			}
+			if !provider.TrySend(ctx, out, provider.StreamChunk{Type: provider.ChunkReasoning, Text: reasoning}) {
 				return
 			}
 		}
@@ -608,7 +706,10 @@ type chatResponse struct {
 			Role             string          `json:"role"`
 			Content          json.RawMessage `json:"content"`
 			ReasoningContent string          `json:"reasoning_content,omitempty"`
-			ToolCalls        []struct {
+			// Reasoning is OpenRouter's normalised reasoning field; other
+			// OpenAI-compatible providers use reasoning_content.
+			Reasoning string `json:"reasoning,omitempty"`
+			ToolCalls []struct {
 				ID       string `json:"id"`
 				Type     string `json:"type"`
 				Function struct {
@@ -659,7 +760,13 @@ func ParseResponse(body []byte) (*provider.GenerateResult, error) {
 	if len(resp.Choices) > 0 {
 		choice := resp.Choices[0]
 		result.Text = extractTextContent(choice.Message.Content)
+		// reasoning_content (DeepSeek/OpenAI-compat) or reasoning (OpenRouter),
+		// whichever the provider populated. Mirrors LiteLLM aliasing OpenRouter's
+		// `reasoning` onto reasoning_content.
 		result.Reasoning = choice.Message.ReasoningContent
+		if result.Reasoning == "" {
+			result.Reasoning = choice.Message.Reasoning
+		}
 		result.FinishReason = mapFinishReason(choice.FinishReason)
 
 		for _, tc := range choice.Message.ToolCalls {

@@ -87,6 +87,11 @@ type options struct {
 	// ToolChoice controls tool selection: "auto", "none", "required", or a specific tool name.
 	ToolChoice string
 
+	// ReasoningEffort selects the model's thinking/reasoning depth on a single
+	// canonical scale; each provider translates it to its own wire shape. See
+	// WithReasoningEffort.
+	ReasoningEffort string
+
 	// OnStepFinish is called after each generation step completes (including tool execution).
 	OnStepFinish []func(StepResult)
 
@@ -298,6 +303,33 @@ const (
 // WithToolChoice controls tool selection.
 func WithToolChoice(tc string) Option {
 	return func(o *options) { o.ToolChoice = tc }
+}
+
+// Reasoning effort constants for use with WithReasoningEffort.
+const (
+	// ReasoningEffortNone explicitly disables thinking on providers that would
+	// otherwise default it on (e.g. DeepSeek thinking models).
+	ReasoningEffortNone = "none"
+
+	// ReasoningEffortMinimal / Low / Medium / High / Max select increasing
+	// thinking depth where the provider exposes one. Not every provider supports
+	// every tier; each provider clamps to its nearest equivalent.
+	ReasoningEffortMinimal = "minimal"
+	ReasoningEffortLow     = "low"
+	ReasoningEffortMedium  = "medium"
+	ReasoningEffortHigh    = "high"
+	ReasoningEffortMax     = "max"
+)
+
+// WithReasoningEffort selects the model's thinking/reasoning depth on one
+// canonical scale ("minimal" | "low" | "medium" | "high" | "max"), with "none"
+// to disable thinking and "" (the default) to leave the provider default
+// untouched. Each provider translates this to its own wire shape — DeepSeek's
+// thinking + reasoning_effort, OpenRouter's reasoning_effort, OpenAI's
+// reasoning_effort, Gemini's thinkingConfig.thinkingLevel — so callers express
+// intent once instead of hand-building per-provider request fields.
+func WithReasoningEffort(effort string) Option {
+	return func(o *options) { o.ReasoningEffort = effort }
 }
 
 // WithExplicitSchema overrides auto-generated JSON Schema for GenerateObject/StreamObject.
