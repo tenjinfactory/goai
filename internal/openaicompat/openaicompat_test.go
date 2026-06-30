@@ -639,6 +639,42 @@ func TestParseResponse_CachedTokens(t *testing.T) {
 	}
 }
 
+func TestParseResponse_Cost(t *testing.T) {
+	// OpenRouter returns the charge in usage.cost (USD) when usage accounting is
+	// included. Surface it on provider.Usage.Cost.
+	body := []byte(`{
+		"id": "gen-123",
+		"model": "deepseek/deepseek-v4-flash",
+		"choices": [{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],
+		"usage": {"prompt_tokens": 100, "completion_tokens": 10, "cost": 0.00004802}
+	}`)
+
+	result, err := ParseResponse(body)
+	if err != nil {
+		t.Fatalf("ParseResponse error: %v", err)
+	}
+	if result.Usage.Cost != 0.00004802 {
+		t.Errorf("Usage.Cost = %v, want 0.00004802", result.Usage.Cost)
+	}
+}
+
+func TestParseResponse_NoCost(t *testing.T) {
+	// Providers that do not report cost leave Usage.Cost at 0.
+	body := []byte(`{
+		"id": "chatcmpl-1",
+		"model": "gpt-4o",
+		"choices": [{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],
+		"usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+	}`)
+	result, err := ParseResponse(body)
+	if err != nil {
+		t.Fatalf("ParseResponse error: %v", err)
+	}
+	if result.Usage.Cost != 0 {
+		t.Errorf("Usage.Cost = %v, want 0", result.Usage.Cost)
+	}
+}
+
 func TestParseResponse_InvalidJSON(t *testing.T) {
 	_, err := ParseResponse([]byte("not json"))
 	if err == nil {

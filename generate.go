@@ -2188,5 +2188,6 @@ func addUsage(a, b provider.Usage) provider.Usage {
 		ReasoningTokens:  a.ReasoningTokens + b.ReasoningTokens,
 		CacheReadTokens:  a.CacheReadTokens + b.CacheReadTokens,
 		CacheWriteTokens: a.CacheWriteTokens + b.CacheWriteTokens,
+		Cost:             a.Cost + b.Cost,
 	}
 }

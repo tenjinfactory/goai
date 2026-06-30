@@ -424,9 +424,10 @@ type streamResponse struct {
 }
 
 type streamUsage struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
+	PromptTokens     int     `json:"prompt_tokens"`
+	CompletionTokens int     `json:"completion_tokens"`
+	TotalTokens      int     `json:"total_tokens"`
+	Cost             float64 `json:"cost"`
 
 	PromptTokensDetails *struct {
 		CachedTokens int `json:"cached_tokens"`
@@ -501,6 +502,8 @@ func ParseStream(ctx context.Context, scanner *sse.Scanner, out chan<- provider.
 			usage.InputTokens = resp.Usage.PromptTokens
 			usage.OutputTokens = resp.Usage.CompletionTokens
 			usage.TotalTokens = resp.Usage.TotalTokens
+			// Provider-reported charge (OpenRouter usage.cost, in USD).
+			usage.Cost = resp.Usage.Cost
 			if resp.Usage.PromptTokensDetails != nil {
 				usage.CacheReadTokens = resp.Usage.PromptTokensDetails.CachedTokens
 				usage.InputTokens -= usage.CacheReadTokens
@@ -727,9 +730,10 @@ type chatResponse struct {
 	Citations []string `json:"citations,omitempty"`
 
 	Usage *struct {
-		PromptTokens        int `json:"prompt_tokens"`
-		CompletionTokens    int `json:"completion_tokens"`
-		TotalTokens         int `json:"total_tokens"`
+		PromptTokens        int     `json:"prompt_tokens"`
+		CompletionTokens    int     `json:"completion_tokens"`
+		TotalTokens         int     `json:"total_tokens"`
+		Cost                float64 `json:"cost"`
 		PromptTokensDetails *struct {
 			CachedTokens int `json:"cached_tokens"`
 		} `json:"prompt_tokens_details,omitempty"`
@@ -817,6 +821,9 @@ func ParseResponse(body []byte) (*provider.GenerateResult, error) {
 		result.Usage.InputTokens = resp.Usage.PromptTokens
 		result.Usage.OutputTokens = resp.Usage.CompletionTokens
 		result.Usage.TotalTokens = resp.Usage.TotalTokens
+		// Provider-reported charge (OpenRouter usage.cost, in USD). 0 / absent
+		// for providers that do not report it.
+		result.Usage.Cost = resp.Usage.Cost
 		if resp.Usage.PromptTokensDetails != nil {
 			result.Usage.CacheReadTokens = resp.Usage.PromptTokensDetails.CachedTokens
 			result.Usage.InputTokens -= result.Usage.CacheReadTokens

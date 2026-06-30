@@ -562,6 +562,12 @@ type Usage struct {
 	ReasoningTokens  int
 	CacheReadTokens  int
 	CacheWriteTokens int
+	// Cost is the provider-reported charge for the request, in USD, when the
+	// provider returns one (e.g. OpenRouter's usage.cost, surfaced when usage
+	// accounting is included). 0 when the provider does not report a cost —
+	// most OpenAI-compatible providers do not, and callers price those from
+	// their own rate table. Summed across steps like the token counts.
+	Cost float64
 }
 
 // ModelCapabilities describes what features a model supports.
