@@ -72,7 +72,11 @@ func BuildRequest(params provider.GenerateParams, modelID string, streaming bool
 	}
 
 	if params.MaxOutputTokens > 0 {
-		body["max_tokens"] = params.MaxOutputTokens
+		if cfg.ProviderID == "mimo" {
+			body["max_completion_tokens"] = params.MaxOutputTokens
+		} else {
+			body["max_tokens"] = params.MaxOutputTokens
+		}
 	}
 
 	if streaming && cfg.IncludeStreamOptions {
@@ -316,6 +320,8 @@ func applyProviderOptions(body map[string]any, opts map[string]any) {
 //     canonical levels select thinking={type:enabled}; minimal/low/medium/high map
 //     to DeepSeek's supported "high" effort and max maps to "max". Ref:
 //     https://api-docs.deepseek.com/guides/thinking_mode
+//   - MiMo: thinking defaults on. "none" explicitly disables it and every
+//     active canonical effort enables it; the API has no effort levels.
 //   - OpenRouter: enabled -> reasoning_effort=<effort> forwarded verbatim;
 //     OpenRouter normalises it to whichever upstream model the route resolves
 //     to. "none" sends nothing. Mirrors LiteLLM OpenrouterConfig (pass-through).
@@ -339,6 +345,13 @@ func applyReasoningEffort(body map[string]any, effort, providerID string) {
 		} else {
 			body["reasoning_effort"] = "high"
 		}
+	case "mimo":
+		if effort == "none" {
+			body["thinking"] = map[string]any{"type": "disabled"}
+		} else {
+			body["thinking"] = map[string]any{"type": "enabled"}
+		}
+		delete(body, "reasoning_effort")
 	default: // openrouter, openai, and other OpenAI-compatible providers
 		if effort != "none" {
 			body["reasoning_effort"] = effort

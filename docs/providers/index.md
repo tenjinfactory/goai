@@ -32,6 +32,7 @@ Dedicated implementations with extended API support.
 | [Groq](groq.md)         | ✅ `llama-*`, `mixtral-*`                                       | —            | —     | 1 tool         | `GROQ_API_KEY`     |
 | [DeepSeek](deepseek.md) | ✅ `deepseek-chat`, `deepseek-reasoner`                         | —            | —     | —              | `DEEPSEEK_API_KEY` |
 | [MiniMax](minimax.md)   | ✅ `MiniMax-M2.7`, `MiniMax-M2.5`, `MiniMax-M2.1`, `MiniMax-M2` | —            | —     | —              | `MINIMAX_API_KEY`  |
+| MiMo                    | ✅ `mimo-v2.5`, `mimo-v2.5-pro`                                  | —            | —     | —              | `MIMO_API_KEY`     |
 
 ## Tier 3
 

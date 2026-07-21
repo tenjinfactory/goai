@@ -17,7 +17,7 @@
 //
 // 24+ providers: OpenAI, Anthropic, Google, Bedrock, Azure, Vertex, Mistral,
 // xAI, Groq, Cohere, DeepSeek, Fireworks, Together, DeepInfra, OpenRouter,
-// Perplexity, Cerebras, MiniMax, Cloudflare Workers AI, FPT Smart Cloud,
+// Perplexity, Cerebras, MiniMax, MiMo, Cloudflare Workers AI, FPT Smart Cloud,
 // Ollama, vLLM, RunPod, and any OpenAI-compatible endpoint.
 //
 // Providers auto-resolve API keys from environment variables:

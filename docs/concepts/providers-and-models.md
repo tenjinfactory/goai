@@ -134,6 +134,7 @@ Many providers read credentials from environment variables when explicit auth op
 | Cerebras   | `github.com/zendev-sh/goai/provider/cerebras`   | `Chat`                       |
 | Perplexity | `github.com/zendev-sh/goai/provider/perplexity` | `Chat`                       |
 | MiniMax    | `github.com/zendev-sh/goai/provider/minimax`    | `Chat`                       |
+| MiMo       | `github.com/zendev-sh/goai/provider/mimo`       | `Chat`                       |
 | RunPod     | `github.com/zendev-sh/goai/provider/runpod`     | `Chat`                       |
 | Cloudflare | `github.com/zendev-sh/goai/provider/cloudflare` | `Chat`, `Embedding`          |
 | FPT Cloud  | `github.com/zendev-sh/goai/provider/fptcloud`   | `Chat`, `Embedding`          |
