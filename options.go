@@ -150,6 +150,9 @@ type options struct {
 	// StateRef, when non-nil, receives atomic state updates as the tool loop
 	// progresses. See WithStateRef / AgentState.
 	StateRef *AgentState
+
+	// RetryObserver is called before each retry attempt. See WithRetryObserver.
+	RetryObserver RetryObserver
 }
 
 // defaultOptions returns options with sensible defaults.
@@ -330,6 +333,13 @@ const (
 // intent once instead of hand-building per-provider request fields.
 func WithReasoningEffort(effort string) Option {
 	return func(o *options) { o.ReasoningEffort = effort }
+}
+
+// WithRetryObserver sets a callback invoked before each retry attempt. The
+// callback receives the zero-based retry number, the triggering error, and the
+// delay before the next physical provider call.
+func WithRetryObserver(fn RetryObserver) Option {
+	return func(o *options) { o.RetryObserver = fn }
 }
 
 // WithExplicitSchema overrides auto-generated JSON Schema for GenerateObject/StreamObject.

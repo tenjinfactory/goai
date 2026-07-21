@@ -14,21 +14,20 @@ func userMsg(text string) []provider.Message {
 	}
 }
 
-// TestApplyReasoningEffort_DeepSeek verifies DeepSeek's binary thinking shape:
-// enabled -> thinking={type:enabled} ONLY (no reasoning_effort, which DeepSeek
-// ignores); "" and "none" send no reasoning fields. Mirrors LiteLLM
-// DeepSeekChatConfig.map_openai_params.
+// TestApplyReasoningEffort_DeepSeek verifies the current DeepSeek thinking-mode
+// contract: omission keeps the enabled-by-default provider behavior, "none"
+// explicitly disables thinking, and active values use high/max effort.
 func TestApplyReasoningEffort_DeepSeek(t *testing.T) {
 	tests := []struct {
 		effort       string
-		wantThinking any
-		wantNoEffort bool
+		wantThinking string
+		wantEffort   string
 		wantNoThink  bool
 	}{
-		{"high", map[string]any{"type": "enabled"}, true, false},
-		{"medium", map[string]any{"type": "enabled"}, true, false},
-		{"", nil, true, true},
-		{"none", nil, true, true},
+		{"high", "enabled", "high", false},
+		{"medium", "enabled", "high", false},
+		{"", "", "", true},
+		{"none", "disabled", "", false},
 	}
 	for _, tc := range tests {
 		t.Run("effort="+tc.effort, func(t *testing.T) {
@@ -41,14 +40,16 @@ func TestApplyReasoningEffort_DeepSeek(t *testing.T) {
 				}
 			} else {
 				th, ok := body["thinking"].(map[string]any)
-				if !ok || th["type"] != "enabled" {
-					t.Errorf("effort=%q: thinking = %v, want {type:enabled}", tc.effort, body["thinking"])
+				if !ok || th["type"] != tc.wantThinking {
+					t.Errorf("effort=%q: thinking = %v, want type=%q", tc.effort, body["thinking"], tc.wantThinking)
 				}
 			}
-			if tc.wantNoEffort {
+			if tc.wantEffort == "" {
 				if _, ok := body["reasoning_effort"]; ok {
-					t.Errorf("effort=%q: DeepSeek must not send reasoning_effort, got %v", tc.effort, body["reasoning_effort"])
+					t.Errorf("effort=%q: unexpected reasoning_effort %v", tc.effort, body["reasoning_effort"])
 				}
+			} else if body["reasoning_effort"] != tc.wantEffort {
+				t.Errorf("effort=%q: reasoning_effort = %v, want %q", tc.effort, body["reasoning_effort"], tc.wantEffort)
 			}
 		})
 	}
@@ -87,13 +88,13 @@ func TestApplyReasoningEffort_OpenRouter(t *testing.T) {
 	}
 }
 
-// TestFillDeepSeekReasoningContent verifies the single-space backfill on assistant
-// turns missing reasoning_content, only when DeepSeek thinking is active. Mirrors
-// LiteLLM DeepSeekChatConfig._fill_reasoning_content.
+// TestFillDeepSeekReasoningContent verifies that request conversion passes real
+// reasoning_content back and never fabricates a placeholder for missing history.
 func TestFillDeepSeekReasoningContent(t *testing.T) {
 	msgs := []provider.Message{
 		{Role: provider.RoleUser, Content: []provider.Part{{Type: provider.PartText, Text: "q1"}}},
-		// assistant turn with a tool call but no reasoning -> must be backfilled.
+		// Assistant turn with a tool call but no reasoning stays missing. The API
+		// must reject incomplete replay rather than receive invented reasoning.
 		{Role: provider.RoleAssistant, Content: []provider.Part{
 			{Type: provider.PartToolCall, ToolCallID: "c1", ToolName: "t", ToolInput: json.RawMessage(`{}`)},
 		}},
@@ -105,7 +106,7 @@ func TestFillDeepSeekReasoningContent(t *testing.T) {
 		}},
 	}
 
-	t.Run("deepseek thinking active backfills", func(t *testing.T) {
+	t.Run("deepseek preserves only real reasoning", func(t *testing.T) {
 		body := BuildRequest(provider.GenerateParams{Messages: msgs, ReasoningEffort: "high"}, "deepseek-v4-flash", false, RequestConfig{ProviderID: "deepseek"})
 		wire := body["messages"].([]map[string]any)
 		var assistants []map[string]any
@@ -117,15 +118,15 @@ func TestFillDeepSeekReasoningContent(t *testing.T) {
 		if len(assistants) != 2 {
 			t.Fatalf("want 2 assistant messages, got %d", len(assistants))
 		}
-		if assistants[0]["reasoning_content"] != " " {
-			t.Errorf("missing-reasoning assistant: reasoning_content = %q, want single space", assistants[0]["reasoning_content"])
+		if _, ok := assistants[0]["reasoning_content"]; ok {
+			t.Errorf("missing-reasoning assistant: fabricated reasoning_content = %q", assistants[0]["reasoning_content"])
 		}
 		if assistants[1]["reasoning_content"] != "real reasoning" {
 			t.Errorf("real-reasoning assistant: reasoning_content = %q, want preserved", assistants[1]["reasoning_content"])
 		}
 	})
 
-	t.Run("no backfill when thinking off", func(t *testing.T) {
+	t.Run("no fabricated reasoning with provider default", func(t *testing.T) {
 		body := BuildRequest(provider.GenerateParams{Messages: msgs}, "deepseek-v4-flash", false, RequestConfig{ProviderID: "deepseek"})
 		for _, m := range body["messages"].([]map[string]any) {
 			if m["role"] == "assistant" {

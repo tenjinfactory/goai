@@ -123,8 +123,7 @@ type GenerateParams struct {
 	// Canonical values: "minimal" | "low" | "medium" | "high" | "max". The two
 	// sentinels are: "" — leave the provider default untouched (send no reasoning
 	// fields); "none" — explicitly disable thinking. Provider mappings: DeepSeek
-	// -> thinking={type:enabled} ONLY when on (DeepSeek ignores reasoning_effort,
-	// so it is not sent; "" and "none" send nothing); OpenRouter -> reasoning_effort
+	// -> thinking.type plus high/max reasoning_effort; OpenRouter -> reasoning_effort
 	// (OpenRouter normalises it to the upstream model); OpenAI reasoning models ->
 	// reasoning_effort; Gemini -> thinkingConfig.thinkingLevel. Providers without a
 	// thinking control ignore it.

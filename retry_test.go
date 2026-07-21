@@ -64,7 +64,7 @@ func TestBackoffDuration(t *testing.T) {
 
 func TestWithRetry_Success(t *testing.T) {
 	calls := 0
-	result, err := withRetry(t.Context(), 2, func() (string, error) {
+	result, err := withRetry(t.Context(), 2, nil, func() (string, error) {
 		calls++
 		return "ok", nil
 	})
@@ -81,7 +81,7 @@ func TestWithRetry_Success(t *testing.T) {
 
 func TestWithRetry_RetryThenSuccess(t *testing.T) {
 	calls := 0
-	result, err := withRetry(t.Context(), 2, func() (string, error) {
+	result, err := withRetry(t.Context(), 2, nil, func() (string, error) {
 		calls++
 		if calls < 3 {
 			return "", &APIError{StatusCode: http.StatusTooManyRequests, IsRetryable: true, Message: "rate limited"}
@@ -101,7 +101,7 @@ func TestWithRetry_RetryThenSuccess(t *testing.T) {
 
 func TestWithRetry_AllFail(t *testing.T) {
 	calls := 0
-	_, err := withRetry(t.Context(), 2, func() (string, error) {
+	_, err := withRetry(t.Context(), 2, nil, func() (string, error) {
 		calls++
 		return "", &APIError{StatusCode: http.StatusServiceUnavailable, IsRetryable: true, Message: "unavailable"}
 	})
@@ -115,7 +115,7 @@ func TestWithRetry_AllFail(t *testing.T) {
 
 func TestWithRetry_NonRetryable(t *testing.T) {
 	calls := 0
-	_, err := withRetry(t.Context(), 2, func() (string, error) {
+	_, err := withRetry(t.Context(), 2, nil, func() (string, error) {
 		calls++
 		return "", &APIError{StatusCode: http.StatusBadRequest, IsRetryable: false, Message: "bad request"}
 	})
@@ -131,7 +131,7 @@ func TestWithRetry_ContextCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	calls := 0
 	cancel() // Cancel immediately.
-	_, err := withRetry(ctx, 5, func() (string, error) {
+	_, err := withRetry(ctx, 5, nil, func() (string, error) {
 		calls++
 		return "", &APIError{StatusCode: http.StatusTooManyRequests, IsRetryable: true, Message: "rate limited"}
 	})
@@ -560,7 +560,7 @@ func TestStreamText_WithTimeout(t *testing.T) {
 
 func TestWithRetry_ZeroRetries(t *testing.T) {
 	calls := 0
-	_, err := withRetry(t.Context(), 0, func() (string, error) {
+	_, err := withRetry(t.Context(), 0, nil, func() (string, error) {
 		calls++
 		return "", &APIError{StatusCode: http.StatusTooManyRequests, IsRetryable: true, Message: "rate limited"}
 	})
@@ -577,7 +577,7 @@ func TestWithRetry_ZeroRetries(t *testing.T) {
 // remains unwrappable via errors.As.
 func TestWithRetry_ExhaustionWraps(t *testing.T) {
 	inner := &APIError{StatusCode: http.StatusTooManyRequests, IsRetryable: true, Message: "rate limited"}
-	_, err := withRetry(t.Context(), 2, func() (string, error) {
+	_, err := withRetry(t.Context(), 2, nil, func() (string, error) {
 		return "", inner
 	})
 	if err == nil {

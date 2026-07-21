@@ -81,17 +81,9 @@ func BuildRequest(params provider.GenerateParams, modelID string, streaming bool
 		}
 	}
 
-	// Messages
-	messages := ConvertMessages(params.Messages, params.System)
-	if cfg.ProviderID == "deepseek" && reasoningEnabled(params.ReasoningEffort) {
-		// DeepSeek thinking mode rejects the request ("The reasoning_content in
-		// the thinking mode must be passed back to the API") if a prior assistant
-		// message lacks reasoning_content. Backfill a single-space placeholder for
-		// any assistant turn missing it. Mirrors LiteLLM DeepSeekChatConfig
-		// ._fill_reasoning_content, guarded by thinking being active.
-		messages = withDeepSeekReasoningContent(messages)
-	}
-	body["messages"] = messages
+	// Messages. Thinking providers require the real reasoning_content from prior
+	// tool-call turns; ConvertMessages preserves PartReasoning verbatim.
+	body["messages"] = ConvertMessages(params.Messages, params.System)
 
 	// Extract structuredOutputs and strictJsonSchema once -- used by both tools and response format.
 	structuredOutputs := true // default true, matching Vercel
@@ -314,53 +306,15 @@ func applyProviderOptions(body map[string]any, opts map[string]any) {
 	}
 }
 
-// reasoningEnabled reports whether a canonical reasoning-effort value asks for
-// thinking to be ON. "" (provider default) and "none" (explicitly off) do not.
-func reasoningEnabled(effort string) bool {
-	return effort != "" && effort != "none"
-}
-
-// withDeepSeekReasoningContent returns a copy of messages with a single-space
-// reasoning_content backfilled on any assistant message that lacks it. DeepSeek
-// thinking mode requires reasoning_content to be echoed back on every assistant
-// turn of a multi-turn conversation; a missing field is a hard 400. Mirrors
-// LiteLLM DeepSeekChatConfig._fill_reasoning_content. Callers that preserve the
-// real reasoning_content (via PartReasoning) keep full multi-turn quality; the
-// placeholder only covers turns where none was retained.
-//
-// Copy-on-write per goai's no-input-mutation rule: only the assistant maps that
-// need the backfill are shallow-cloned; every other entry is passed through.
-func withDeepSeekReasoningContent(messages []map[string]any) []map[string]any {
-	out := make([]map[string]any, len(messages))
-	for i, m := range messages {
-		if m["role"] != "assistant" {
-			out[i] = m
-			continue
-		}
-		if rc, ok := m["reasoning_content"].(string); ok && rc != "" {
-			out[i] = m
-			continue
-		}
-		clone := make(map[string]any, len(m)+1)
-		for k, v := range m {
-			clone[k] = v
-		}
-		clone["reasoning_content"] = " "
-		out[i] = clone
-	}
-	return out
-}
-
 // applyReasoningEffort maps the canonical GenerateParams.ReasoningEffort scale
 // onto the calling provider's native chat/completions wire shape. This is the
 // one place that knows each provider's reasoning dialect, so callers express the
 // intent once (WithReasoningEffort) instead of hand-building request fields.
 //
 //   - "" leaves the body untouched (provider default).
-//   - DeepSeek: thinking is binary and opt-in. Enabled -> thinking={type:enabled}
-//     ONLY; DeepSeek ignores reasoning_effort, so it is not sent. "" and "none"
-//     send nothing (thinking stays off). Mirrors LiteLLM DeepSeekChatConfig,
-//     which pops reasoning_effort and forwards only thinking. Ref:
+//   - DeepSeek: thinking defaults on. "none" explicitly disables it. Active
+//     canonical levels select thinking={type:enabled}; minimal/low/medium/high map
+//     to DeepSeek's supported "high" effort and max maps to "max". Ref:
 //     https://api-docs.deepseek.com/guides/thinking_mode
 //   - OpenRouter: enabled -> reasoning_effort=<effort> forwarded verbatim;
 //     OpenRouter normalises it to whichever upstream model the route resolves
@@ -369,18 +323,26 @@ func withDeepSeekReasoningContent(messages []map[string]any) []map[string]any {
 //   - default (OpenAI-style and other compat providers): enabled ->
 //     reasoning_effort=<effort>; "none" sends nothing.
 func applyReasoningEffort(body map[string]any, effort, providerID string) {
-	if !reasoningEnabled(effort) {
-		// "" (provider default) and "none" (explicitly off) both send no reasoning
-		// fields. DeepSeek/OpenRouter treat thinking as opt-in, so omitting the
-		// field is how it stays off — matching LiteLLM, which never emits an
-		// explicit disable for these providers.
+	if effort == "" {
 		return
 	}
 	switch providerID {
 	case "deepseek":
+		if effort == "none" {
+			body["thinking"] = map[string]any{"type": "disabled"}
+			delete(body, "reasoning_effort")
+			return
+		}
 		body["thinking"] = map[string]any{"type": "enabled"}
+		if effort == "max" {
+			body["reasoning_effort"] = "max"
+		} else {
+			body["reasoning_effort"] = "high"
+		}
 	default: // openrouter, openai, and other OpenAI-compatible providers
-		body["reasoning_effort"] = effort
+		if effort != "none" {
+			body["reasoning_effort"] = effort
+		}
 	}
 }
 
