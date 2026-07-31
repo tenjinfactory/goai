@@ -424,10 +424,11 @@ type ToolCall struct {
 // StopCondition predicates) without forcing them to parse message parts.
 //
 // Output is the exact string sent back to the model (stringified JSON for
-// structured results, or "error: <detail>" when the tool call failed).
-// Error is non-nil iff the tool returned an error or panicked; IsError is
-// true in the same condition and is provided for ergonomics when
-// predicates only need the boolean signal.
+// structured results, "error: <detail>" when the tool call failed, or a
+// caller-configured unknown-tool result).
+// Error is non-nil when execution failed, the call named an unknown tool, or
+// the tool panicked. IsError is true in the same conditions and is provided
+// for ergonomics when predicates only need the boolean signal.
 type ToolResult struct {
 	// ToolCallID matches the ID of the originating ToolCall.
 	ToolCallID string
@@ -435,10 +436,10 @@ type ToolResult struct {
 	// ToolName is the name of the tool that was invoked.
 	ToolName string
 
-	// Output is the stringified result sent to the model. For failed calls
-	// this is "error: <message>" (matching what the tool-result message
-	// carries); predicates should inspect Error or IsError to distinguish
-	// errors from deliberately empty successful outputs.
+	// Output is the stringified result sent to the model. For failed calls this
+	// is normally "error: <message>"; an unknown call may instead carry the
+	// fixed result configured by goai.WithUnknownToolResult. Predicates should
+	// inspect Error or IsError to distinguish errors from successful outputs.
 	Output string
 
 	// Error is the error returned by the tool's Execute function, or

@@ -63,20 +63,21 @@ if goai.IsOverflow(someErrorMessage) {
 
 ## ErrUnknownTool
 
-Sentinel error returned when a tool call references a tool not in the tool map during auto tool loop execution.
+Sentinel error recorded when a tool call references a tool not in the tool map during auto tool loop execution. It does not become the top-level error returned by `GenerateText` or `StreamText`; inspect it through `WithOnToolCall` or `StepResult.ToolResults`.
 
 ```go
-var overflow *goai.ContextOverflowError
-if errors.As(err, &overflow) {
-    // Truncate messages and retry, or switch to a model with a larger context.
-    fmt.Println("Context overflow:", overflow.Message)
-}
-
-// Check for unknown tool
-if errors.Is(err, goai.ErrUnknownTool) {
-    // Tool was called that wasn't registered
-}
+result, err := goai.GenerateText(ctx, model,
+    goai.WithPrompt("..."),
+    goai.WithMaxSteps(2),
+    goai.WithOnToolCall(func(info goai.ToolCallInfo) {
+        if errors.Is(info.Error, goai.ErrUnknownTool) {
+            // The model called a tool outside the configured tool set.
+        }
+    }),
+)
 ```
+
+The default model-facing result is `error: goai: unknown tool`. Use `WithUnknownToolResult` to replace those bytes with a caller-owned safe result. The hook and `provider.ToolResult` still retain `ErrUnknownTool`, with `IsError` true.
 
 ## Stream Errors
 

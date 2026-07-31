@@ -556,6 +556,7 @@ fmt.Printf("Model used: %s\n", result.Response.Model)
 | `WithPrompt(s)`                 | Single user message                      | -                |
 | `WithMessages(...)`             | Conversation history                     | -                |
 | `WithTools(...)`                | Available tools                          | -                |
+| `WithUnknownToolResult(s)`      | Model-facing result for unknown tools    | default error    |
 | `WithMaxOutputTokens(n)`        | Response length limit                    | provider default |
 | `WithTemperature(t)`            | Randomness (0.0-2.0)                     | provider default |
 | `WithTopP(p)`                   | Nucleus sampling                         | provider default |
