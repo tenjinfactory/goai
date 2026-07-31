@@ -984,6 +984,7 @@ func streamWithToolLoop(ctx context.Context, model provider.LanguageModel, o opt
 				onBeforeExecute: o.OnBeforeToolExecute,
 				onAfterExecute:  o.OnAfterToolExecute,
 				onPanic:         o.OnPanic,
+				unknownResult:   o.UnknownToolResult,
 			})
 			// Attach ToolResults to the step BEFORE the stop predicate sees it
 			// (FIX 7 / Vercel DefaultStepResult parity). steps[-1] is this step.
@@ -1363,6 +1364,7 @@ func GenerateText(ctx context.Context, model provider.LanguageModel, opts ...Opt
 			onBeforeExecute: o.OnBeforeToolExecute,
 			onAfterExecute:  o.OnAfterToolExecute,
 			onPanic:         o.OnPanic,
+			unknownResult:   o.UnknownToolResult,
 		})
 		// Attach ToolResults to the step BEFORE the stop predicate sees it
 		// (FIX 7 / Vercel DefaultStepResult parity). steps[-1] is this step.
@@ -1535,9 +1537,10 @@ func buildToolMap(tools []Tool) (map[string]Tool, error) {
 // toolOutput holds the result of a single tool execution (package-level type
 // shared between executeToolsParallel and buildToolMessages).
 type toolOutput struct {
-	index  int
-	result string
-	err    error
+	index       int
+	result      string
+	modelResult string
+	err         error
 }
 
 // toolHooks bundles the hook functions and options passed to executeToolsParallel.
@@ -1548,6 +1551,7 @@ type toolHooks struct {
 	onBeforeExecute func(BeforeToolExecuteInfo) BeforeToolExecuteResult
 	onAfterExecute  func(AfterToolExecuteInfo) AfterToolExecuteResult
 	onPanic         []func(PanicInfo)
+	unknownResult   string
 }
 
 func executeToolsParallel(
@@ -1580,7 +1584,9 @@ func executeToolsParallel(
 			// panic prevents Execute from running (the tool should not execute if the
 			// pre-hook crashed). For unknown tools, Execute never runs anyway, so both
 			// hooks fire independently for observability completeness.
-			results[i] = toolOutput{index: i, err: ErrUnknownTool}
+			results[i] = toolOutput{
+				index: i, modelResult: hooks.unknownResult, err: ErrUnknownTool,
+			}
 			for _, fn := range hooks.onToolCallStart {
 				func(f func(ToolCallStartInfo)) {
 					defer func() {
@@ -1817,16 +1823,7 @@ func buildToolResults(calls []provider.ToolCall, results []toolOutput) []provide
 			Error:      r.err,
 			IsError:    r.err != nil,
 		}
-		if r.err != nil {
-			errStr := r.err.Error()
-			runes := []rune(errStr)
-			if len(runes) > 500 {
-				errStr = string(runes[:500]) + "..."
-			}
-			tr.Output = "error: " + errStr
-		} else {
-			tr.Output = r.result
-		}
+		tr.Output = modelFacingToolResult(r)
 		out[i] = tr
 	}
 	return out
@@ -1844,18 +1841,24 @@ func buildToolMessages(calls []provider.ToolCall, results []toolOutput) []provid
 			continue
 		}
 		r := results[i]
-		if r.err != nil {
-			errStr := r.err.Error()
-			runes := []rune(errStr)
-			if len(runes) > 500 {
-				errStr = string(runes[:500]) + "..."
-			}
-			msgs = append(msgs, ToolMessage(tc.ID, tc.Name, "error: "+errStr))
-		} else {
-			msgs = append(msgs, ToolMessage(tc.ID, tc.Name, r.result))
-		}
+		msgs = append(msgs, ToolMessage(tc.ID, tc.Name, modelFacingToolResult(r)))
 	}
 	return msgs
+}
+
+func modelFacingToolResult(result toolOutput) string {
+	if result.modelResult != "" {
+		return result.modelResult
+	}
+	if result.err == nil {
+		return result.result
+	}
+	errStr := result.err.Error()
+	runes := []rune(errStr)
+	if len(runes) > 500 {
+		errStr = string(runes[:500]) + "..."
+	}
+	return "error: " + errStr
 }
 
 // appendToolRoundTrip appends an assistant message (with tool_use parts)

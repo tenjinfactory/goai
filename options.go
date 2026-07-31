@@ -37,6 +37,11 @@ type options struct {
 	// Tools available to the model.
 	Tools []Tool
 
+	// UnknownToolResult is the fixed result sent to the model when it calls a
+	// tool outside the configured tool set. Empty preserves the default
+	// unknown-tool error text.
+	UnknownToolResult string
+
 	// MaxOutputTokens limits the response length. 0 means provider default.
 	MaxOutputTokens int
 
@@ -190,6 +195,15 @@ func WithMessages(msgs ...provider.Message) Option {
 // WithTools sets the tools available to the model.
 func WithTools(tools ...Tool) Option {
 	return func(o *options) { o.Tools = tools }
+}
+
+// WithUnknownToolResult sets the exact result sent to the model when it calls
+// a tool outside the configured tool set. The caller is responsible for
+// ensuring the result is safe to send to the model. ErrUnknownTool remains
+// available through ToolCallInfo.Error and provider.ToolResult.Error; an empty
+// result preserves the default "error: goai: unknown tool" text.
+func WithUnknownToolResult(result string) Option {
+	return func(o *options) { o.UnknownToolResult = result }
 }
 
 // WithMaxOutputTokens limits the response length.

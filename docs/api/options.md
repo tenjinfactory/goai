@@ -88,6 +88,16 @@ func WithTools(tools ...Tool) Option
 
 **Default:** no tools. Pass `goai.Tool` values with `Name`, `Description`, `InputSchema`, and optionally `Execute` for automatic tool loop execution.
 
+### WithUnknownToolResult
+
+Sets the exact result sent to the model when it calls a tool outside the configured tool set.
+
+```go
+func WithUnknownToolResult(result string) Option
+```
+
+The caller is responsible for ensuring the result is safe to send to the model. An empty value preserves the default `error: goai: unknown tool` result. The call remains an error for application observability: `ToolCallInfo.Error` and `provider.ToolResult.Error` contain `ErrUnknownTool`, and `provider.ToolResult.IsError` is true.
+
 ### WithMaxSteps
 
 Sets the maximum number of auto tool loop iterations. Step 1 is the initial generation. Each subsequent step executes tool calls and re-generates.

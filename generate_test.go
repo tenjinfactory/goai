@@ -1050,6 +1050,74 @@ func TestGenerateText_ToolLoop_UnknownTool(t *testing.T) {
 	}
 }
 
+func TestGenerateText_ToolLoop_ConfiguredUnknownToolResult(t *testing.T) {
+	const configuredResult = `{"status":"refused","code":"unknown_tool"}`
+	callCount := 0
+	model := &mockModel{
+		id: "test",
+		generateFn: func(_ context.Context, params provider.GenerateParams) (*provider.GenerateResult, error) {
+			callCount++
+			if callCount == 1 {
+				return &provider.GenerateResult{
+					ToolCalls:    []provider.ToolCall{{ID: "tc1", Name: "nonexistent", Input: json.RawMessage(`{}`)}},
+					FinishReason: provider.FinishToolCalls,
+				}, nil
+			}
+			for _, msg := range params.Messages {
+				for _, part := range msg.Content {
+					if part.Type == provider.PartToolResult && part.ToolOutput == configuredResult {
+						return &provider.GenerateResult{Text: "ok", FinishReason: provider.FinishStop}, nil
+					}
+				}
+			}
+			return &provider.GenerateResult{Text: "unexpected", FinishReason: provider.FinishStop}, nil
+		},
+	}
+
+	var capturedInfo ToolCallInfo
+	result, err := GenerateText(t.Context(), model,
+		WithPrompt("go"),
+		WithMaxSteps(3),
+		WithTools(Tool{
+			Name:    "known",
+			Execute: func(_ context.Context, _ json.RawMessage) (string, error) { return "ok", nil },
+		}),
+		WithUnknownToolResult(configuredResult),
+		WithOnToolCall(func(info ToolCallInfo) {
+			capturedInfo = info
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if result.Text != "ok" {
+		t.Errorf("Text = %q, want %q", result.Text, "ok")
+	}
+	if !errors.Is(capturedInfo.Error, ErrUnknownTool) {
+		t.Errorf("ToolCallInfo.Error = %v, want ErrUnknownTool", capturedInfo.Error)
+	}
+	if capturedInfo.Output != "" {
+		t.Errorf("ToolCallInfo.Output = %q, want empty", capturedInfo.Output)
+	}
+	if len(result.Steps) == 0 {
+		t.Fatal("Steps is empty, want an executed tool-call step")
+	}
+	if len(result.Steps[0].ToolResults) != 1 {
+		t.Fatalf("Steps[0].ToolResults = %#v, want one result", result.Steps[0].ToolResults)
+	}
+	toolResult := result.Steps[0].ToolResults[0]
+	if toolResult.Output != configuredResult {
+		t.Errorf("ToolResult.Output = %q, want %q", toolResult.Output, configuredResult)
+	}
+	if !errors.Is(toolResult.Error, ErrUnknownTool) {
+		t.Errorf("ToolResult.Error = %v, want ErrUnknownTool", toolResult.Error)
+	}
+	if !toolResult.IsError {
+		t.Error("ToolResult.IsError = false, want true")
+	}
+}
+
 func TestGenerateText_ToolLoop_NoExecuteNoLoop(t *testing.T) {
 	// Tools without Execute should not trigger the loop.
 	callCount := 0
@@ -2916,6 +2984,7 @@ func TestStreamText_ToolLoop_UnknownTool(t *testing.T) {
 	stream, err := StreamText(t.Context(), model,
 		WithPrompt("go"),
 		WithMaxSteps(3),
+		WithUnknownToolResult(""),
 		WithTools(Tool{
 			Name:    "known",
 			Execute: func(_ context.Context, _ json.RawMessage) (string, error) { return "ok", nil },
@@ -2937,6 +3006,80 @@ func TestStreamText_ToolLoop_UnknownTool(t *testing.T) {
 	}
 	if !errors.Is(capturedInfo.Error, ErrUnknownTool) {
 		t.Errorf("ToolCallInfo.Error = %v, want ErrUnknownTool", capturedInfo.Error)
+	}
+}
+
+func TestStreamText_ToolLoop_ConfiguredUnknownToolResult(t *testing.T) {
+	const configuredResult = `{"status":"refused","code":"unknown_tool"}`
+	var callCount atomic.Int32
+	model := &mockModel{
+		id: "test",
+		streamFn: func(_ context.Context, params provider.GenerateParams) (*provider.StreamResult, error) {
+			if callCount.Add(1) == 1 {
+				return streamFromChunks(
+					provider.StreamChunk{Type: provider.ChunkToolCall, ToolCallID: "tc1", ToolName: "nonexistent", ToolInput: `{}`},
+					provider.StreamChunk{Type: provider.ChunkFinish, FinishReason: provider.FinishToolCalls},
+				), nil
+			}
+			for _, msg := range params.Messages {
+				for _, part := range msg.Content {
+					if part.Type == provider.PartToolResult && part.ToolOutput == configuredResult {
+						return streamFromChunks(
+							provider.StreamChunk{Type: provider.ChunkText, Text: "ok"},
+							provider.StreamChunk{Type: provider.ChunkFinish, FinishReason: provider.FinishStop},
+						), nil
+					}
+				}
+			}
+			return streamFromChunks(
+				provider.StreamChunk{Type: provider.ChunkText, Text: "unexpected"},
+				provider.StreamChunk{Type: provider.ChunkFinish, FinishReason: provider.FinishStop},
+			), nil
+		},
+	}
+
+	var capturedInfo ToolCallInfo
+	stream, err := StreamText(t.Context(), model,
+		WithPrompt("go"),
+		WithMaxSteps(3),
+		WithTools(Tool{
+			Name:    "known",
+			Execute: func(_ context.Context, _ json.RawMessage) (string, error) { return "ok", nil },
+		}),
+		WithUnknownToolResult(configuredResult),
+		WithOnToolCall(func(info ToolCallInfo) {
+			capturedInfo = info
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result := stream.Result()
+	if result.Text != "ok" {
+		t.Errorf("Text = %q, want %q", result.Text, "ok")
+	}
+	if !errors.Is(capturedInfo.Error, ErrUnknownTool) {
+		t.Errorf("ToolCallInfo.Error = %v, want ErrUnknownTool", capturedInfo.Error)
+	}
+	if capturedInfo.Output != "" {
+		t.Errorf("ToolCallInfo.Output = %q, want empty", capturedInfo.Output)
+	}
+	if len(result.Steps) == 0 {
+		t.Fatal("Steps is empty, want an executed tool-call step")
+	}
+	if len(result.Steps[0].ToolResults) != 1 {
+		t.Fatalf("Steps[0].ToolResults = %#v, want one result", result.Steps[0].ToolResults)
+	}
+	toolResult := result.Steps[0].ToolResults[0]
+	if toolResult.Output != configuredResult {
+		t.Errorf("ToolResult.Output = %q, want %q", toolResult.Output, configuredResult)
+	}
+	if !errors.Is(toolResult.Error, ErrUnknownTool) {
+		t.Errorf("ToolResult.Error = %v, want ErrUnknownTool", toolResult.Error)
+	}
+	if !toolResult.IsError {
+		t.Error("ToolResult.IsError = false, want true")
 	}
 }
 

@@ -1,9 +1,9 @@
-module github.com/zendev-sh/goai/observability/otel
+module github.com/tenjinfactory/goai/observability/otel
 
 go 1.25.0
 
 require (
-	github.com/zendev-sh/goai v0.0.0
+	github.com/tenjinfactory/goai v0.8.6
 	go.opentelemetry.io/otel v1.43.0
 	go.opentelemetry.io/otel/metric v1.43.0
 	go.opentelemetry.io/otel/sdk v1.43.0
@@ -20,4 +20,4 @@ require (
 	golang.org/x/sys v0.42.0 // indirect
 )
 
-replace github.com/zendev-sh/goai => ../..
+replace github.com/tenjinfactory/goai => ../..

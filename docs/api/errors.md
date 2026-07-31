@@ -171,6 +171,8 @@ Sentinel error set on `ToolCallInfo.Error` when a tool call references a tool no
 var ErrUnknownTool = errors.New("goai: unknown tool")
 ```
 
+By default, GoAI also sends `error: goai: unknown tool` to the model. `WithUnknownToolResult` can replace that model-facing result without hiding the sentinel from hooks or `provider.ToolResult.Error`.
+
 ---
 
 ## Usage Patterns
