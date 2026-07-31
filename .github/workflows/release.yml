@@ -25,43 +25,75 @@ jobs:
       - name: Run tests
         run: go test -race ./...
 
-      # Go monorepo requires per-submodule tags following the pattern
-      # `<path>/vX.Y.Z` (e.g. `observability/otel/v0.7.4`). Without this,
-      # consumers importing `observability/otel` (or any sub-module) as
-      # a separate Go module cannot resolve it at the root tag's version.
-      #
-      # We tag every consumer-facing sub-module (anything with its own
-      # go.mod) at the same commit as the root tag, except internal paths
-      # (examples/*, bench/*) which should never be imported externally.
-      - name: Tag sub-modules at root tag commit
+      - name: Validate and tag consumer modules
         env:
           ROOT_TAG: ${{ github.ref_name }}
+          ROOT_MODULE: github.com/${{ github.repository }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-          # Enumerate every sub-module go.mod, excluding root + internal-only
-          # paths. Add new exclusions here when introducing internal modules.
-          submodules=$(find . -mindepth 2 -name go.mod -not -path "./.git/*" \
-            | sed 's|/go.mod$||' | sed 's|^\./||' \
-            | grep -Ev '^(examples|bench)(/|$)' || true)
+          mapfile -t submodules < <(
+            find . -mindepth 2 -name go.mod -not -path "./.git/*" \
+              | sed 's|/go.mod$||' | sed 's|^\./||' \
+              | grep -Ev '^(examples|bench)(/|$)' \
+              | sort
+          )
 
-          if [ -z "$submodules" ]; then
+          if [ "${#submodules[@]}" -eq 0 ]; then
             echo "No sub-modules to tag."
             exit 0
           fi
 
-          for sub in $submodules; do
+          for sub in "${submodules[@]}"; do
+            expected_module="${ROOT_MODULE}/${sub}"
+            actual_module=$(cd "$sub" && go list -m -f '{{.Path}}')
+            if [ "$actual_module" != "$expected_module" ]; then
+              echo "${sub}: module path ${actual_module}" >&2
+              echo "must be ${expected_module}" >&2
+              exit 1
+            fi
+
+            root_version=$(
+              cd "$sub" && go list -m -f '{{.Version}}' "$ROOT_MODULE"
+            )
+            if [ "$root_version" != "$ROOT_TAG" ]; then
+              echo "${sub}: ${ROOT_MODULE} requirement ${root_version}" >&2
+              echo "must be ${ROOT_TAG}" >&2
+              exit 1
+            fi
+
+            release_dir=$(mktemp -d "${RUNNER_TEMP}/${sub//\//-}.XXXXXX")
+            cp -R "${sub}/." "$release_dir/"
+            (
+              cd "$release_dir"
+              go mod edit -dropreplace="$ROOT_MODULE"
+              GOPROXY=direct go test -race ./...
+            )
+          done
+
+          root_commit=$(git rev-list -n 1 "$ROOT_TAG")
+          new_tags=()
+          for sub in "${submodules[@]}"; do
             sub_tag="${sub}/${ROOT_TAG}"
             if git rev-parse -q --verify "refs/tags/${sub_tag}" >/dev/null; then
+              tag_commit=$(git rev-list -n 1 "$sub_tag")
+              if [ "$tag_commit" != "$root_commit" ]; then
+                echo "Tag ${sub_tag} does not point to ${ROOT_TAG}." >&2
+                exit 1
+              fi
               echo "Tag ${sub_tag} already exists; skipping."
               continue
             fi
             echo "Tagging ${sub_tag} at ${ROOT_TAG}"
             git tag "${sub_tag}" "${ROOT_TAG}"
-            git push origin "${sub_tag}"
+            new_tags+=("refs/tags/${sub_tag}")
           done
+
+          if [ "${#new_tags[@]}" -gt 0 ]; then
+            git push --atomic origin "${new_tags[@]}"
+          fi
 
       - name: Create release
         uses: softprops/action-gh-release@v2
