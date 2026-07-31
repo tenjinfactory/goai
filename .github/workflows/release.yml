@@ -69,6 +69,7 @@ jobs:
             (
               cd "$release_dir"
               go mod edit -dropreplace="$ROOT_MODULE"
+              GOPROXY=direct go mod download "$ROOT_MODULE@$ROOT_TAG"
               GOPROXY=direct go test -race ./...
             )
           done
