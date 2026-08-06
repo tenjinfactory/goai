@@ -29,22 +29,23 @@ import (
 
 // Compile-time interface compliance checks.
 var (
-	_ provider.LanguageModel = (*chatModel)(nil)
-	_ provider.CapableModel  = (*chatModel)(nil)
+	_ provider.LanguageModel          = (*chatModel)(nil)
+	_ provider.CapableModel           = (*chatModel)(nil)
+	_ provider.FileUploadCapableModel = (*chatModel)(nil)
 )
 
 const (
-	defaultBaseURL    = "https://api.anthropic.com"
-	apiVersion        = "2023-06-01"
-	betaFeatures      = "claude-code-20250219,interleaved-thinking-2025-05-14"
-	defaultMaxTokens  = 16384
+	defaultBaseURL   = "https://api.anthropic.com"
+	apiVersion       = "2023-06-01"
+	betaFeatures     = "claude-code-20250219,interleaved-thinking-2025-05-14"
+	defaultMaxTokens = 16384
 )
 
 // anthropicHandledKeys lists provider option keys that are explicitly handled
 // in buildRequest and must not be passed through verbatim.
 // Allocated once at package init to avoid per-request map allocation.
 var anthropicHandledKeys = map[string]bool{
-	"thinking": true, "_headers": true,
+	"thinking": true, "_headers": true, "output_format": true,
 	"disableParallelToolUse": true, "effort": true, "speed": true,
 	"container": true, "contextManagement": true,
 }
@@ -206,12 +207,25 @@ func supportsThinking(modelID string) bool {
 		strings.Contains(modelID, "claude-opus-4")
 }
 
+// hasRemoteRef returns true if any message part contains a RemoteRef.
+func hasRemoteRef(msgs []provider.Message) bool {
+	for _, msg := range msgs {
+		for _, part := range msg.Content {
+			if part.RemoteRef != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (m *chatModel) Capabilities() provider.ModelCapabilities {
 	return provider.ModelCapabilities{
 		Temperature: true,
 		Reasoning:   supportsThinking(m.id),
 		ToolCall:    true,
 		Attachment:  true,
+		FileUpload:  true,
 		InputModalities: provider.ModalitySet{
 			Text:  true,
 			Image: true,
@@ -219,6 +233,10 @@ func (m *chatModel) Capabilities() provider.ModelCapabilities {
 		},
 		OutputModalities: provider.ModalitySet{Text: true},
 	}
+}
+
+func (m *chatModel) FileUploader() provider.FileUploader {
+	return &fileUploader{opts: m.opts}
 }
 
 func (m *chatModel) DoGenerate(ctx context.Context, params provider.GenerateParams) (*provider.GenerateResult, error) {
@@ -231,6 +249,9 @@ func (m *chatModel) DoGenerate(ctx context.Context, params provider.GeneratePara
 	}
 	body := m.buildRequest(params, false)
 	toolBetas := collectToolBetas(params.Tools)
+	if hasRemoteRef(params.Messages) {
+		toolBetas = append(toolBetas, filesBetaHeader)
+	}
 
 	resp, err := m.doHTTP(ctx, body, toolBetas...)
 	if err != nil {
@@ -264,6 +285,9 @@ func (m *chatModel) DoStream(ctx context.Context, params provider.GenerateParams
 	}
 	body := m.buildRequest(params, true)
 	toolBetas := collectToolBetas(params.Tools)
+	if hasRemoteRef(params.Messages) {
+		toolBetas = append(toolBetas, filesBetaHeader)
+	}
 
 	resp, err := m.doHTTP(ctx, body, toolBetas...)
 	if err != nil {
@@ -307,7 +331,7 @@ func (m *chatModel) buildRequest(params provider.GenerateParams, streaming bool)
 	if params.System != "" {
 		systemPart := map[string]any{"type": "text", "text": params.System}
 		if params.PromptCaching {
-			systemPart["cache_control"] = map[string]any{"type": "ephemeral"}
+			systemPart["cache_control"] = ephemeralCacheControl(params.CacheTTL)
 		}
 		body["system"] = []map[string]any{systemPart}
 	}
@@ -362,6 +386,9 @@ func (m *chatModel) buildRequest(params provider.GenerateParams, streaming bool)
 	// Thinking / extended thinking.
 	// Read from ProviderOptions["thinking"] -- matches Vercel AI SDK convention.
 	// Accepts: {type: "enabled", budgetTokens: N} or {type: "adaptive"} or {type: "disabled"}.
+	// Adaptive thinking accepts an optional display: "summarized" | "omitted"
+	// (Opus 4.7/4.8 default to "omitted", so thinking text streams empty unless
+	// "summarized" is requested).
 	if thinking, ok := params.ProviderOptions["thinking"]; ok {
 		if tm, ok := thinking.(map[string]any); ok {
 			thinkingReq := map[string]any{}
@@ -370,6 +397,9 @@ func (m *chatModel) buildRequest(params provider.GenerateParams, streaming bool)
 			}
 			if budget, ok := tm["budgetTokens"]; ok {
 				thinkingReq["budget_tokens"] = budget
+			}
+			if display, ok := tm["display"]; ok {
+				thinkingReq["display"] = display
 			}
 			if len(thinkingReq) > 0 {
 				body["thinking"] = thinkingReq
@@ -398,6 +428,22 @@ func (m *chatModel) buildRequest(params provider.GenerateParams, streaming bool)
 	if effort, ok := params.ProviderOptions["effort"]; ok {
 		if e, ok := effort.(string); ok && e != "" {
 			body["output_config"] = map[string]any{"effort": e}
+		}
+	}
+
+	// output_format -- native structured-output schema set by
+	// injectNativeOutputFormat. Anthropic nests it under output_config.format
+	// (the top-level output_format field is deprecated). Merge into
+	// output_config so it coexists with effort.
+	// https://platform.claude.com/docs/en/build-with-claude/structured-outputs
+	if of, ok := params.ProviderOptions["output_format"]; ok {
+		if ofm, ok := of.(map[string]any); ok {
+			oc, _ := body["output_config"].(map[string]any)
+			if oc == nil {
+				oc = map[string]any{}
+			}
+			oc["format"] = ofm
+			body["output_config"] = oc
 		}
 	}
 
@@ -548,22 +594,19 @@ func convertMessages(msgs []provider.Message) []map[string]any {
 					continue
 				}
 				p := map[string]any{"type": "text", "text": part.Text}
-				applyCacheControl(p, part.CacheControl, msgCacheControl, isLast)
+				applyCacheControl(p, part.CacheControl, part.CacheControlTTL, msgCacheControl, isLast)
 				content = append(content, p)
 
 			case provider.PartReasoning:
-				if part.Text != "" {
-					// Signature is required for replaying thinking blocks.
-					// Skip reasoning from other providers (e.g. Gemini) that lack signatures.
-					var sig string
-					if part.ProviderOptions != nil {
-						sig, _ = part.ProviderOptions["signature"].(string)
-					}
-					if sig == "" {
-						continue
-					}
+				// Signature is required for replaying thinking blocks, including
+				// omitted-display blocks whose thinking text is intentionally empty.
+				var sig string
+				if part.ProviderOptions != nil {
+					sig, _ = part.ProviderOptions["signature"].(string)
+				}
+				if sig != "" {
 					p := map[string]any{"type": "thinking", "thinking": part.Text, "signature": sig}
-					applyCacheControl(p, part.CacheControl, msgCacheControl, isLast)
+					applyCacheControl(p, part.CacheControl, part.CacheControlTTL, msgCacheControl, isLast)
 					content = append(content, p)
 				} else if part.ProviderOptions != nil {
 					// Redacted thinking (no text, just encrypted data).
@@ -589,27 +632,36 @@ func convertMessages(msgs []provider.Message) []map[string]any {
 						"data":       data,
 					},
 				}
-				applyCacheControl(p, part.CacheControl, msgCacheControl, isLast)
+				applyCacheControl(p, part.CacheControl, part.CacheControlTTL, msgCacheControl, isLast)
 				content = append(content, p)
 
 			case provider.PartFile:
-				if part.URL == "" {
-					continue
+				if part.RemoteRef != nil {
+					p := map[string]any{
+						"type": "document",
+						"source": map[string]any{
+							"type":    "file",
+							"file_id": part.RemoteRef.ID,
+						},
+					}
+					applyCacheControl(p, part.CacheControl, part.CacheControlTTL, msgCacheControl, isLast)
+					content = append(content, p)
+				} else if part.URL != "" {
+					mediaType, data, ok := httpc.ParseDataURL(part.URL)
+					if !ok {
+						continue
+					}
+					p := map[string]any{
+						"type": "document",
+						"source": map[string]any{
+							"type":       "base64",
+							"media_type": mediaType,
+							"data":       data,
+						},
+					}
+					applyCacheControl(p, part.CacheControl, part.CacheControlTTL, msgCacheControl, isLast)
+					content = append(content, p)
 				}
-				mediaType, data, ok := httpc.ParseDataURL(part.URL)
-				if !ok {
-					continue
-				}
-				p := map[string]any{
-					"type": "document",
-					"source": map[string]any{
-						"type":       "base64",
-						"media_type": mediaType,
-						"data":       data,
-					},
-				}
-				applyCacheControl(p, part.CacheControl, msgCacheControl, isLast)
-				content = append(content, p)
 
 			case provider.PartToolCall:
 				var input any
@@ -637,11 +689,11 @@ func convertMessages(msgs []provider.Message) []map[string]any {
 					"input": input,
 				}
 				if resultBlock == nil {
-					applyCacheControl(p, part.CacheControl, msgCacheControl, isLast)
+					applyCacheControl(p, part.CacheControl, part.CacheControlTTL, msgCacheControl, isLast)
 				}
 				content = append(content, p)
 				if resultBlock != nil {
-					applyCacheControl(resultBlock, part.CacheControl, msgCacheControl, isLast)
+					applyCacheControl(resultBlock, part.CacheControl, part.CacheControlTTL, msgCacheControl, isLast)
 					content = append(content, resultBlock)
 				}
 
@@ -651,7 +703,7 @@ func convertMessages(msgs []provider.Message) []map[string]any {
 					"tool_use_id": part.ToolCallID,
 					"content":     part.ToolOutput,
 				}
-				applyCacheControl(p, part.CacheControl, msgCacheControl, isLast)
+				applyCacheControl(p, part.CacheControl, part.CacheControlTTL, msgCacheControl, isLast)
 				content = append(content, p)
 			}
 		}
@@ -678,11 +730,27 @@ func convertMessages(msgs []provider.Message) []map[string]any {
 	return result
 }
 
+// ephemeralCacheControl builds an ephemeral cache_control marker, attaching the
+// TTL ("5m"/"1h") when non-empty. Empty TTL preserves the Anthropic default (5m).
+// The 1h TTL needs no beta header (GA).
+func ephemeralCacheControl(ttl string) map[string]any {
+	cc := map[string]any{"type": "ephemeral"}
+	if ttl != "" {
+		cc["ttl"] = ttl
+	}
+	return cc
+}
+
 // applyCacheControl adds cache_control to a content part.
 // Part-level CacheControl takes precedence; message-level only applies to the last part.
-func applyCacheControl(p map[string]any, partCC string, msgCC map[string]any, isLast bool) {
+// partTTL ("5m"/"1h") is attached to the part-level marker; empty = provider default (5m).
+func applyCacheControl(p map[string]any, partCC, partTTL string, msgCC map[string]any, isLast bool) {
 	if partCC != "" {
-		p["cache_control"] = map[string]any{"type": partCC}
+		cc := map[string]any{"type": partCC}
+		if partTTL != "" {
+			cc["ttl"] = partTTL
+		}
+		p["cache_control"] = cc
 	} else if msgCC != nil && isLast {
 		p["cache_control"] = msgCC
 	}
@@ -715,7 +783,9 @@ func (m *chatModel) supportsNativeOutputFormat() bool {
 		strings.Contains(id, "claude-opus-4-1")
 }
 
-// injectNativeOutputFormat adds output_format to ProviderOptions for passthrough to the API body.
+// injectNativeOutputFormat stores the structured-output schema in
+// ProviderOptions["output_format"]; buildRequest nests it under
+// output_config.format on the wire.
 func injectNativeOutputFormat(params provider.GenerateParams) provider.GenerateParams {
 	p := params
 	// Copy the map to avoid mutating the caller's ProviderOptions.
@@ -888,6 +958,21 @@ func parseSSE(ctx context.Context, body io.Reader, out chan<- provider.StreamChu
 						ToolName:   currentToolName,
 					}) {
 						return
+					}
+				case "redacted_thinking":
+					// Redacted thinking arrives as a complete block in
+					// content_block_start (no deltas). Surface the encrypted
+					// data so it can be replayed on the next turn.
+					if data, _ := cb["data"].(string); data != "" {
+						if !provider.TrySend(ctx, out, provider.StreamChunk{
+							Type: provider.ChunkReasoning,
+							Text: "",
+							Metadata: map[string]any{
+								"redactedData": data,
+							},
+						}) {
+							return
+						}
 					}
 				default:
 					if isServerToolResultBlock(cbType) {
@@ -1183,12 +1268,12 @@ func mapFinishReason(reason string) provider.FinishReason {
 // assistant turn -- omitting them causes the API to reject re-sent transcripts
 // with "tool_use ids were found without `tool_result` blocks".
 var serverToolResultBlockTypes = map[string]bool{
-	"web_search_tool_result":                true,
-	"web_fetch_tool_result":                 true,
-	"code_execution_tool_result":            true,
-	"bash_code_execution_tool_result":       true,
+	"web_search_tool_result":                 true,
+	"web_fetch_tool_result":                  true,
+	"code_execution_tool_result":             true,
+	"bash_code_execution_tool_result":        true,
 	"text_editor_code_execution_tool_result": true,
-	"mcp_tool_result":                       true,
+	"mcp_tool_result":                        true,
 }
 
 func isServerToolResultBlock(t string) bool {
@@ -1208,7 +1293,7 @@ func parseResponse(body []byte) (*provider.GenerateResult, error) {
 			Input     json.RawMessage `json:"input,omitempty"`
 			Thinking  string          `json:"thinking,omitempty"`
 			Signature string          `json:"signature,omitempty"`
-			Data      string          `json:"data,omitempty"` // redacted_thinking
+			Data      string          `json:"data,omitempty"`        // redacted_thinking
 			ToolUseID string          `json:"tool_use_id,omitempty"` // for server tool result blocks
 			Citations []struct {
 				Type            string  `json:"type"`

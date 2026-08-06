@@ -7,7 +7,7 @@ description: "GoAI SDK supports 25+ LLM providers: OpenAI, Anthropic, Google Gem
 
 GoAI SDK supports 25+ LLM providers with a single unified API. Most hosted providers auto-resolve credentials from environment variables; local/custom providers (for example `ollama`, `vllm`, `compat`) typically use explicit options.
 
-All 7 core functions — `GenerateText`, `StreamText`, `GenerateObject[T]`, `StreamObject[T]`, `Embed`, `EmbedMany`, and `GenerateImage` — work identically across all providers.
+The core functions — `GenerateText`, `StreamText`, `GenerateObject[T]`, `StreamObject[T]`, `Embed`, `EmbedMany`, and `GenerateImage` — share one API, but provider capabilities vary.
 
 ## Tier 1
 
@@ -44,6 +44,7 @@ Most use the shared `internal/openaicompat` codec (some wrappers delegate via `p
 | [Together](together.md)     | `api.together.xyz`  | `TOGETHER_AI_API_KEY` (or `TOGETHER_API_KEY`) |
 | [DeepInfra](deepinfra.md)   | `api.deepinfra.com` | `DEEPINFRA_API_KEY`                           |
 | [OpenRouter](openrouter.md) | `openrouter.ai`     | `OPENROUTER_API_KEY`                          |
+| [Requesty](requesty.md)     | `router.requesty.ai` | `REQUESTY_API_KEY`                           |
 | [Perplexity](perplexity.md) | `api.perplexity.ai` | `PERPLEXITY_API_KEY`                          |
 | [Cerebras](cerebras.md)     | `api.cerebras.ai`   | `CEREBRAS_API_KEY`                            |
 | [RunPod](runpod.md)         | `api.runpod.ai`     | `RUNPOD_API_KEY`                              |
@@ -55,7 +56,7 @@ Most use the shared `internal/openaicompat` codec (some wrappers delegate via `p
 
 | Provider                        | Default Endpoint     | Auth          | Features                       |
 | ------------------------------- | -------------------- | ------------- | ------------------------------ |
-| [Ollama](ollama.md)             | `localhost:11434/v1` | None required | Embedding support              |
+| [Ollama](ollama.md)             | `localhost:11434` | None required | Embedding support              |
 | [vLLM](vllm.md)                 | `localhost:8000/v1`  | Optional      | Embedding support              |
 | [Generic Compatible](compat.md) | (required)           | Configurable  | Any OpenAI-compatible endpoint |
 

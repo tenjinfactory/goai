@@ -32,7 +32,7 @@ func TestApplyReasoningEffort_DeepSeek(t *testing.T) {
 	for _, tc := range tests {
 		t.Run("effort="+tc.effort, func(t *testing.T) {
 			params := provider.GenerateParams{Messages: userMsg("hi"), ReasoningEffort: tc.effort}
-			body := BuildRequest(params, "deepseek-v4-flash", false, RequestConfig{ProviderID: "deepseek"})
+			body := BuildRequest(params, "deepseek-v4-flash", false, RequestConfig{ProviderID: "deepseek", IncludeReasoningContent: true})
 
 			if tc.wantNoThink {
 				if _, ok := body["thinking"]; ok {
@@ -107,7 +107,7 @@ func TestFillDeepSeekReasoningContent(t *testing.T) {
 	}
 
 	t.Run("deepseek preserves only real reasoning", func(t *testing.T) {
-		body := BuildRequest(provider.GenerateParams{Messages: msgs, ReasoningEffort: "high"}, "deepseek-v4-flash", false, RequestConfig{ProviderID: "deepseek"})
+		body := BuildRequest(provider.GenerateParams{Messages: msgs, ReasoningEffort: "high"}, "deepseek-v4-flash", false, RequestConfig{ProviderID: "deepseek", IncludeReasoningContent: true})
 		wire := body["messages"].([]map[string]any)
 		var assistants []map[string]any
 		for _, m := range wire {
@@ -127,7 +127,7 @@ func TestFillDeepSeekReasoningContent(t *testing.T) {
 	})
 
 	t.Run("no fabricated reasoning with provider default", func(t *testing.T) {
-		body := BuildRequest(provider.GenerateParams{Messages: msgs}, "deepseek-v4-flash", false, RequestConfig{ProviderID: "deepseek"})
+		body := BuildRequest(provider.GenerateParams{Messages: msgs}, "deepseek-v4-flash", false, RequestConfig{ProviderID: "deepseek", IncludeReasoningContent: true})
 		for _, m := range body["messages"].([]map[string]any) {
 			if m["role"] == "assistant" {
 				if rc, ok := m["reasoning_content"]; ok && rc == " " {

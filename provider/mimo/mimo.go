@@ -87,6 +87,9 @@ func Chat(modelID string, opts ...Option) provider.LanguageModel {
 		HTTPClient:        o.httpClient,
 		Capabilities:      chatCapabilities,
 		WarnPromptCaching: true,
+		// mimo-v2.5 is a thinking model on the OpenAI-compatible wire: it
+		// requires reasoning_content back on replayed tool-call turns.
+		IncludeReasoningContent: true,
 	})
 	return model
 }

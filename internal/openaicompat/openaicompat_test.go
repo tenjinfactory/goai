@@ -3,11 +3,13 @@ package openaicompat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
 	"testing"
 
+	"github.com/tenjinfactory/goai"
 	"github.com/tenjinfactory/goai/internal/sse"
 	"github.com/tenjinfactory/goai/provider"
 )
@@ -278,6 +280,333 @@ func TestConvertMessages_UserWithImage(t *testing.T) {
 	}
 }
 
+func TestConvertMessages_UserWithFile_InlineURL(t *testing.T) {
+	msgs := []provider.Message{
+		{
+			Role: provider.RoleUser,
+			Content: []provider.Part{
+				{Type: provider.PartText, Text: "read this"},
+				{Type: provider.PartFile, URL: "data:application/pdf;base64,JVBERi0=", Filename: "doc.pdf", MediaType: "application/pdf"},
+			},
+		},
+	}
+	result := ConvertMessages(msgs, "")
+
+	if len(result) != 1 {
+		t.Fatalf("got %d messages, want 1", len(result))
+	}
+	content, ok := result[0]["content"].([]map[string]any)
+	if !ok {
+		t.Fatalf("expected content array, got %T", result[0]["content"])
+	}
+	if len(content) != 2 {
+		t.Fatalf("got %d content parts, want 2", len(content))
+	}
+	if content[0]["type"] != "text" {
+		t.Errorf("first part type = %v", content[0]["type"])
+	}
+	if content[1]["type"] != "file" {
+		t.Fatalf("second part type = file, got %v", content[1]["type"])
+	}
+	file, ok := content[1]["file"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected file object, got %T", content[1]["file"])
+	}
+	if file["filename"] != "doc.pdf" {
+		t.Errorf("filename = %v", file["filename"])
+	}
+	if file["file_data"] != "data:application/pdf;base64,JVBERi0=" {
+		t.Errorf("file_data = %v", file["file_data"])
+	}
+}
+
+func TestConvertMessages_UserWithFile_RemoteRef(t *testing.T) {
+	msgs := []provider.Message{
+		{
+			Role: provider.RoleUser,
+			Content: []provider.Part{
+				{Type: provider.PartText, Text: "read this"},
+				{
+					Type:      provider.PartFile,
+					RemoteRef: &provider.RemoteFileRef{ID: "file-abc", Data: []byte("JVBERi0="), MediaType: "application/pdf"},
+					Filename:  "doc.pdf",
+					MediaType: "application/pdf",
+				},
+			},
+		},
+	}
+	result := ConvertMessages(msgs, "")
+
+	if len(result) != 1 {
+		t.Fatalf("got %d messages, want 1", len(result))
+	}
+	content, ok := result[0]["content"].([]map[string]any)
+	if !ok {
+		t.Fatalf("expected content array, got %T", result[0]["content"])
+	}
+	if len(content) != 2 {
+		t.Fatalf("got %d content parts, want 2", len(content))
+	}
+	if content[0]["type"] != "text" {
+		t.Errorf("first part type = %v", content[0]["type"])
+	}
+	if content[1]["type"] != "file" {
+		t.Fatalf("second part type = file, got %v", content[1]["type"])
+	}
+	file, ok := content[1]["file"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected file object, got %T", content[1]["file"])
+	}
+	if file["file_data"] != "data:application/pdf;base64,JVBERi0=" {
+		t.Errorf("file_data = %v", file["file_data"])
+	}
+}
+
+func TestConvertMessages_UserWithFile_AudioFormats(t *testing.T) {
+	cases := []struct {
+		mediaType string
+		format    string
+	}{
+		{"audio/wav", "wav"},
+		{"audio/wave", "wav"},
+		{"audio/mp3", "mp3"},
+		{"audio/mpeg", "mp3"},
+		{"audio/aiff", "aiff"},
+		{"audio/aac", "aac"},
+		{"audio/ogg", "ogg"},
+		{"application/ogg", "ogg"},
+		{"audio/flac", "flac"},
+		{"audio/mp4", "m4a"},
+	}
+	for _, tc := range cases {
+		msgs := []provider.Message{
+			{
+				Role: provider.RoleUser,
+				Content: []provider.Part{
+					{Type: provider.PartFile, URL: "data:" + tc.mediaType + ";base64,QUJD", MediaType: tc.mediaType},
+				},
+			},
+		}
+		result := ConvertMessages(msgs, "")
+		content, ok := result[0]["content"].([]map[string]any)
+		if !ok || len(content) != 1 {
+			t.Fatalf("%s: unexpected content %v", tc.mediaType, result[0]["content"])
+		}
+		if content[0]["type"] != "input_audio" {
+			t.Fatalf("%s: part type = %v, want input_audio", tc.mediaType, content[0]["type"])
+		}
+		audio, ok := content[0]["input_audio"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s: expected input_audio object, got %T", tc.mediaType, content[0]["input_audio"])
+		}
+		if audio["format"] != tc.format {
+			t.Errorf("%s: format = %v, want %s", tc.mediaType, audio["format"], tc.format)
+		}
+		if audio["data"] != "QUJD" {
+			t.Errorf("%s: data = %v, want bare base64 without data: prefix", tc.mediaType, audio["data"])
+		}
+	}
+}
+
+func TestConvertMessages_UserWithFile_RemoteRefNoData(t *testing.T) {
+	msgs := []provider.Message{
+		{
+			Role: provider.RoleUser,
+			Content: []provider.Part{
+				{Type: provider.PartFile, RemoteRef: &provider.RemoteFileRef{ID: "file-abc"}},
+			},
+		},
+	}
+	result := ConvertMessages(msgs, "")
+	if len(result) != 1 {
+		t.Fatalf("got %d messages, want 1", len(result))
+	}
+	// No data and no media type: the part is dropped, message stays valid.
+	if content, ok := result[0]["content"].(string); !ok || content != "" {
+		t.Fatalf("content = %v, want empty string", result[0]["content"])
+	}
+}
+
+func TestConvertMessages_UserWithFile_NonDataURL(t *testing.T) {
+	msgs := []provider.Message{
+		{
+			Role: provider.RoleUser,
+			Content: []provider.Part{
+				{Type: provider.PartFile, URL: "https://example.com/doc.pdf"},
+			},
+		},
+	}
+	result := ConvertMessages(msgs, "")
+	if len(result) != 1 {
+		t.Fatalf("got %d messages, want 1", len(result))
+	}
+	// A bare URL without a media type has no wire shape: dropped.
+	if content, ok := result[0]["content"].(string); !ok || content != "" {
+		t.Fatalf("content = %v, want empty string", result[0]["content"])
+	}
+}
+
+func TestConvertMessages_UserWithFile_PDFByURL(t *testing.T) {
+	msgs := []provider.Message{
+		{
+			Role: provider.RoleUser,
+			Content: []provider.Part{
+				{Type: provider.PartFile, URL: "https://example.com/doc.pdf", MediaType: "application/pdf", Filename: "doc.pdf"},
+			},
+		},
+	}
+	result := ConvertMessages(msgs, "")
+	content, ok := result[0]["content"].([]map[string]any)
+	if !ok || len(content) != 1 {
+		t.Fatalf("unexpected content: %v", result[0]["content"])
+	}
+	if content[0]["type"] != "file" {
+		t.Fatalf("part type = file, got %v", content[0]["type"])
+	}
+	file, ok := content[0]["file"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected file object, got %T", content[0]["file"])
+	}
+	// Remote PDFs pass the plain URL through file_data (gateways fetch it).
+	if file["file_data"] != "https://example.com/doc.pdf" {
+		t.Errorf("file_data = %v", file["file_data"])
+	}
+}
+
+func TestConvertMessages_UserWithFile_EmptyURL(t *testing.T) {
+	msgs := []provider.Message{
+		{
+			Role: provider.RoleUser,
+			Content: []provider.Part{
+				{Type: provider.PartFile, URL: ""},
+			},
+		},
+	}
+	result := ConvertMessages(msgs, "")
+	if len(result) != 1 {
+		t.Fatalf("got %d messages, want 1", len(result))
+	}
+	// An empty PartFile carries nothing: dropped, message stays valid.
+	if content, ok := result[0]["content"].(string); !ok || content != "" {
+		t.Fatalf("content = %v, want empty string", result[0]["content"])
+	}
+}
+
+func TestConvertMessages_UserWithFileAndImage(t *testing.T) {
+	msgs := []provider.Message{
+		{
+			Role: provider.RoleUser,
+			Content: []provider.Part{
+				{Type: provider.PartText, Text: "describe"},
+				{Type: provider.PartImage, URL: "data:image/png;base64,img123"},
+				{Type: provider.PartFile, URL: "data:application/pdf;base64,pdf456"},
+			},
+		},
+	}
+	result := ConvertMessages(msgs, "")
+
+	if len(result) != 1 {
+		t.Fatalf("got %d messages, want 1", len(result))
+	}
+	content, ok := result[0]["content"].([]map[string]any)
+	if !ok {
+		t.Fatalf("expected content array, got %T", result[0]["content"])
+	}
+	if len(content) != 3 {
+		t.Fatalf("got %d content parts, want 3", len(content))
+	}
+	if content[0]["type"] != "text" {
+		t.Errorf("part[0] type = %v", content[0]["type"])
+	}
+	if content[1]["type"] != "image_url" {
+		t.Errorf("part[1] type = %v", content[1]["type"])
+	}
+	if content[2]["type"] != "file" {
+		t.Fatalf("part[2] type = file, got %v", content[2]["type"])
+	}
+	file, ok := content[2]["file"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected file object, got %T", content[2]["file"])
+	}
+	// The media type comes from the data URI; a missing filename falls back.
+	if file["filename"] != "document.pdf" {
+		t.Errorf("filename = %v", file["filename"])
+	}
+	if file["file_data"] != "data:application/pdf;base64,pdf456" {
+		t.Errorf("file_data = %v", file["file_data"])
+	}
+}
+
+func TestConvertMessages_UserWithFileOnly(t *testing.T) {
+	msgs := []provider.Message{
+		{
+			Role: provider.RoleUser,
+			Content: []provider.Part{
+				{Type: provider.PartFile, URL: "data:application/pdf;base64,abc"},
+			},
+		},
+	}
+	result := ConvertMessages(msgs, "")
+	if len(result) != 1 {
+		t.Fatalf("got %d messages, want 1", len(result))
+	}
+	content, ok := result[0]["content"].([]map[string]any)
+	if !ok {
+		t.Fatalf("expected content array, got %T", result[0]["content"])
+	}
+	if len(content) != 1 {
+		t.Fatalf("got %d content parts, want 1", len(content))
+	}
+	if content[0]["type"] != "file" {
+		t.Errorf("part type = file, got %v", content[0]["type"])
+	}
+}
+
+func TestConvertMessages_FileWithAssistantRole(t *testing.T) {
+	msgs := []provider.Message{
+		{
+			Role: provider.RoleAssistant,
+			Content: []provider.Part{
+				{Type: provider.PartText, Text: "here is the result"},
+			},
+		},
+	}
+	result := ConvertMessages(msgs, "")
+	if len(result) != 1 {
+		t.Fatalf("got %d messages, want 1", len(result))
+	}
+}
+
+func TestConvertMessages_FileWithSystemRole(t *testing.T) {
+	msgs := []provider.Message{
+		{
+			Role: provider.RoleSystem,
+			Content: []provider.Part{
+				{Type: provider.PartText, Text: "system instruction"},
+			},
+		},
+	}
+	result := ConvertMessages(msgs, "")
+	if len(result) != 1 {
+		t.Fatalf("got %d messages, want 1", len(result))
+	}
+}
+
+func TestConvertMessages_FileWithToolRole(t *testing.T) {
+	msgs := []provider.Message{
+		{
+			Role: provider.RoleTool,
+			Content: []provider.Part{
+				{Type: provider.PartToolResult, ToolCallID: "call_1", ToolOutput: "result"},
+			},
+		},
+	}
+	result := ConvertMessages(msgs, "")
+	if len(result) != 1 {
+		t.Fatalf("got %d messages, want 1", len(result))
+	}
+}
+
 func TestParseStream_TextAndFinish(t *testing.T) {
 	input := `data: {"id":"chatcmpl-stream-1","model":"gpt-4o-2024-08-06","choices":[{"delta":{"content":"Hello"},"index":0}]}
 data: {"id":"chatcmpl-stream-1","model":"gpt-4o-2024-08-06","choices":[{"delta":{"content":" world"},"index":0}]}
@@ -363,6 +692,177 @@ data: [DONE]
 	}
 }
 
+func TestParseStream_ToolCallNameAfterID(t *testing.T) {
+	input := `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{}}]},"index":0}]}
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"read","arguments":""}}]},"index":0}]}
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\":"}}]},"index":0}]}
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"main.go\"}"}}]},"index":0}]}
+data: {"choices":[{"delta":{},"finish_reason":"tool_calls","index":0}]}
+data: [DONE]
+`
+	scanner := sse.NewScanner(strings.NewReader(input))
+	out := make(chan provider.StreamChunk, 10)
+
+	go ParseStream(t.Context(), scanner, out)
+
+	var startChunk, toolCall provider.StreamChunk
+	var deltas []provider.StreamChunk
+	for chunk := range out {
+		switch chunk.Type {
+		case provider.ChunkToolCallStreamStart:
+			startChunk = chunk
+		case provider.ChunkToolCallDelta:
+			deltas = append(deltas, chunk)
+		case provider.ChunkToolCall:
+			toolCall = chunk
+		}
+	}
+
+	if startChunk.ToolCallID != "call_1" || startChunk.ToolName != "read" {
+		t.Fatalf("start chunk = %+v, want id call_1 name read", startChunk)
+	}
+	if len(deltas) != 2 {
+		t.Fatalf("got %d deltas, want 2", len(deltas))
+	}
+	for i, delta := range deltas {
+		if delta.ToolCallID != "call_1" || delta.ToolName != "read" {
+			t.Errorf("delta[%d] = %+v, want id call_1 name read", i, delta)
+		}
+	}
+	if toolCall.ToolCallID != "call_1" || toolCall.ToolName != "read" {
+		t.Fatalf("tool call = %+v, want id call_1 name read", toolCall)
+	}
+	if toolCall.ToolInput != `{"path":"main.go"}` {
+		t.Errorf("tool input = %q, want %q", toolCall.ToolInput, `{"path":"main.go"}`)
+	}
+}
+
+func TestParseStream_ToolCallArgsBeforeName(t *testing.T) {
+	input := `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"arguments":"{\"path\":"}}]},"index":0}]}
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"read","arguments":"\"main.go\"}"}}]},"index":0}]}
+data: {"choices":[{"delta":{},"finish_reason":"tool_calls","index":0}]}
+data: [DONE]
+`
+	scanner := sse.NewScanner(strings.NewReader(input))
+	out := make(chan provider.StreamChunk, 10)
+
+	go ParseStream(t.Context(), scanner, out)
+
+	var startChunk, toolCall provider.StreamChunk
+	var deltas []provider.StreamChunk
+	for chunk := range out {
+		switch chunk.Type {
+		case provider.ChunkToolCallStreamStart:
+			startChunk = chunk
+		case provider.ChunkToolCallDelta:
+			deltas = append(deltas, chunk)
+		case provider.ChunkToolCall:
+			toolCall = chunk
+		}
+	}
+
+	if startChunk.ToolCallID != "call_1" || startChunk.ToolName != "read" {
+		t.Fatalf("start chunk = %+v, want id call_1 name read", startChunk)
+	}
+	if len(deltas) != 2 {
+		t.Fatalf("got %d deltas, want 2", len(deltas))
+	}
+	if deltas[0].ToolInput != `{"path":` {
+		t.Errorf("delta[0] input = %q", deltas[0].ToolInput)
+	}
+	if deltas[1].ToolInput != `"main.go"}` {
+		t.Errorf("delta[1] input = %q", deltas[1].ToolInput)
+	}
+	for i, delta := range deltas {
+		if delta.ToolCallID != "call_1" || delta.ToolName != "read" {
+			t.Errorf("delta[%d] = %+v, want id call_1 name read", i, delta)
+		}
+	}
+	if toolCall.ToolCallID != "call_1" || toolCall.ToolName != "read" {
+		t.Fatalf("tool call = %+v, want id call_1 name read", toolCall)
+	}
+	if toolCall.ToolInput != `{"path":"main.go"}` {
+		t.Errorf("tool input = %q, want %q", toolCall.ToolInput, `{"path":"main.go"}`)
+	}
+}
+
+func TestParseStream_CompleteArgsBeforeName(t *testing.T) {
+	// Complete, valid-JSON arguments arrive before the function name. The
+	// accumulated pending buffer must be flushed as a ChunkToolCall as soon as
+	// the start fires, not held until the finish reason.
+	input := `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"arguments":"{\"path\":\"main.go\"}"}}]},"index":0}]}
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"read"}}]},"index":0}]}
+data: {"choices":[{"delta":{},"finish_reason":"tool_calls","index":0}]}
+data: [DONE]
+`
+	scanner := sse.NewScanner(strings.NewReader(input))
+	out := make(chan provider.StreamChunk, 10)
+
+	go ParseStream(t.Context(), scanner, out)
+
+	var startChunk, toolCall provider.StreamChunk
+	var deltas []provider.StreamChunk
+	var toolCalls int
+	for chunk := range out {
+		switch chunk.Type {
+		case provider.ChunkToolCallStreamStart:
+			startChunk = chunk
+		case provider.ChunkToolCallDelta:
+			deltas = append(deltas, chunk)
+		case provider.ChunkToolCall:
+			toolCall = chunk
+			toolCalls++
+		}
+	}
+
+	if startChunk.ToolCallID != "call_1" || startChunk.ToolName != "read" {
+		t.Fatalf("start chunk = %+v, want id call_1 name read", startChunk)
+	}
+	if len(deltas) != 1 || deltas[0].ToolInput != `{"path":"main.go"}` {
+		t.Fatalf("deltas = %+v, want single delta with full args", deltas)
+	}
+	if toolCalls != 1 {
+		t.Fatalf("got %d tool calls, want 1 (pending flushed once)", toolCalls)
+	}
+	if toolCall.ToolCallID != "call_1" || toolCall.ToolName != "read" || toolCall.ToolInput != `{"path":"main.go"}` {
+		t.Fatalf("tool call = %+v, want id call_1 name read input {\"path\":\"main.go\"}", toolCall)
+	}
+}
+
+func TestParseStream_LateProviderIDDoesNotReplaceGeneratedID(t *testing.T) {
+	input := `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"type":"function","function":{"name":"read","arguments":""}}]},"index":0}]}
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_late","function":{"arguments":"{\"x\":1}"}}]},"index":0}]}
+data: {"choices":[{"delta":{},"finish_reason":"tool_calls","index":0}]}
+data: [DONE]
+`
+	scanner := sse.NewScanner(strings.NewReader(input))
+	out := make(chan provider.StreamChunk, 10)
+
+	go ParseStream(t.Context(), scanner, out)
+
+	var startChunk, deltaChunk, toolCall provider.StreamChunk
+	for chunk := range out {
+		switch chunk.Type {
+		case provider.ChunkToolCallStreamStart:
+			startChunk = chunk
+		case provider.ChunkToolCallDelta:
+			deltaChunk = chunk
+		case provider.ChunkToolCall:
+			toolCall = chunk
+		}
+	}
+
+	if !strings.HasPrefix(startChunk.ToolCallID, "call_") || startChunk.ToolCallID == "call_late" {
+		t.Fatalf("start ID = %q, want generated ID", startChunk.ToolCallID)
+	}
+	if deltaChunk.ToolCallID != startChunk.ToolCallID || toolCall.ToolCallID != startChunk.ToolCallID {
+		t.Fatalf("stream IDs changed: start=%q delta=%q call=%q", startChunk.ToolCallID, deltaChunk.ToolCallID, toolCall.ToolCallID)
+	}
+	if toolCall.ToolName != "read" || toolCall.ToolInput != `{"x":1}` {
+		t.Fatalf("tool call = %+v, want read with {\"x\":1}", toolCall)
+	}
+}
+
 func TestParseStream_Reasoning(t *testing.T) {
 	input := `data: {"choices":[{"delta":{"reasoning_content":"Let me think..."},"index":0}]}
 data: {"choices":[{"delta":{"content":"The answer is 42."},"index":0}]}
@@ -381,6 +881,31 @@ data: [DONE]
 
 	if chunks[0].Type != provider.ChunkReasoning || chunks[0].Text != "Let me think..." {
 		t.Errorf("reasoning chunk = %+v", chunks[0])
+	}
+	if chunks[1].Type != provider.ChunkText || chunks[1].Text != "The answer is 42." {
+		t.Errorf("text chunk = %+v", chunks[1])
+	}
+}
+
+func TestParseStream_ReasoningFallback(t *testing.T) {
+	// OpenRouter emits reasoning under delta.reasoning (not reasoning_content).
+	input := `data: {"choices":[{"delta":{"reasoning":"Let me think..."},"index":0}]}
+data: {"choices":[{"delta":{"content":"The answer is 42."},"index":0}]}
+data: {"choices":[{"delta":{},"finish_reason":"stop","index":0}]}
+data: [DONE]
+`
+	scanner := sse.NewScanner(strings.NewReader(input))
+	out := make(chan provider.StreamChunk, 10)
+
+	go ParseStream(t.Context(), scanner, out)
+
+	var chunks []provider.StreamChunk
+	for chunk := range out {
+		chunks = append(chunks, chunk)
+	}
+
+	if chunks[0].Type != provider.ChunkReasoning || chunks[0].Text != "Let me think..." {
+		t.Errorf("reasoning chunk = %+v, want ChunkReasoning with 'Let me think...'", chunks[0])
 	}
 	if chunks[1].Type != provider.ChunkText || chunks[1].Text != "The answer is 42." {
 		t.Errorf("text chunk = %+v", chunks[1])
@@ -463,6 +988,33 @@ data: [DONE]
 	}
 }
 
+func TestParseStream_EmbeddedStreamError(t *testing.T) {
+	input := `data: {"error":{"message":"Compute error."},"message":"Compute error."}
+`
+	scanner := sse.NewScanner(strings.NewReader(input))
+	out := make(chan provider.StreamChunk, 10)
+	go ParseStream(t.Context(), scanner, out)
+
+	var chunks []provider.StreamChunk
+	for chunk := range out {
+		chunks = append(chunks, chunk)
+	}
+
+	if len(chunks) != 1 {
+		t.Fatalf("got %d chunks, want 1", len(chunks))
+	}
+	if chunks[0].Type != provider.ChunkError {
+		t.Errorf("type = %v, want error", chunks[0].Type)
+	}
+	var apiErr *goai.APIError
+	if !errors.As(chunks[0].Error, &apiErr) {
+		t.Fatalf("expected APIError, got %T", chunks[0].Error)
+	}
+	if apiErr.Message != "Compute error." {
+		t.Errorf("message = %q, want %q", apiErr.Message, "Compute error.")
+	}
+}
+
 func TestParseStream_NonOverflowStreamError(t *testing.T) {
 	input := `data: {"type":"error","error":{"code":"insufficient_quota","message":"quota exceeded"}}
 `
@@ -542,15 +1094,15 @@ data: [DONE]
 		chunks = append(chunks, chunk)
 	}
 
-	// Should not panic -- the nil active guard creates a new activeToolCall
+	// Should not panic or emit an unnamed tool call.
 	var foundToolCall bool
 	for _, c := range chunks {
 		if c.Type == provider.ChunkToolCall {
 			foundToolCall = true
 		}
 	}
-	if !foundToolCall {
-		t.Error("expected tool call chunk from args without ID")
+	if foundToolCall {
+		t.Error("unexpected tool call chunk from args without ID or name")
 	}
 }
 
@@ -2041,6 +2593,104 @@ func TestParseStream_ContextCancel_AllBranches(t *testing.T) {
 		for range out {
 		}
 	})
+
+	t.Run("args_delta_after_start_cancel", func(t *testing.T) {
+		// Cover the ChunkToolCallDelta TrySend return for args arriving after a
+		// started tool call.  Start fires first; cancel after it, then the args
+		// delta send fails.
+		ctx, cancel := context.WithCancel(t.Context())
+		out := make(chan provider.StreamChunk) // unbuffered
+
+		input := "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"f\"}}]},\"index\":0}]}\n" +
+			"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"x\"}}]},\"index\":0}]}\ndata: [DONE]\n"
+		scanner := sse.NewScanner(strings.NewReader(input))
+
+		done := make(chan struct{})
+		go func() {
+			ParseStream(ctx, scanner, out)
+			close(done)
+		}()
+
+		<-out // tool start
+		cancel()
+		<-done
+		for range out {
+		}
+	})
+
+	t.Run("args_complete_json_after_start_cancel", func(t *testing.T) {
+		// Cover the ChunkToolCall TrySend return when accumulated args form valid
+		// JSON after the tool started.  Receive start and delta, then cancel so
+		// the complete-JSON send fails.
+		ctx, cancel := context.WithCancel(t.Context())
+		out := make(chan provider.StreamChunk) // unbuffered
+
+		input := "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"f\"}}]},\"index\":0}]}\n" +
+			"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{}\"}}]},\"index\":0}]}\ndata: [DONE]\n"
+		scanner := sse.NewScanner(strings.NewReader(input))
+
+		done := make(chan struct{})
+		go func() {
+			ParseStream(ctx, scanner, out)
+			close(done)
+		}()
+
+		<-out // tool start
+		<-out // args delta
+		cancel()
+		<-done
+		for range out {
+		}
+	})
+
+	t.Run("pending_delta_after_start_cancel", func(t *testing.T) {
+		// Cover the pending-args ChunkToolCallDelta TrySend return.  Partial args
+		// arrive before the name (buffered), then the name fires the start; cancel
+		// after start so the pending delta flush fails.
+		ctx, cancel := context.WithCancel(t.Context())
+		out := make(chan provider.StreamChunk) // unbuffered
+
+		input := "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"arguments\":\"partial\"}}]},\"index\":0}]}\n" +
+			"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"name\":\"f\"}}]},\"index\":0}]}\ndata: [DONE]\n"
+		scanner := sse.NewScanner(strings.NewReader(input))
+
+		done := make(chan struct{})
+		go func() {
+			ParseStream(ctx, scanner, out)
+			close(done)
+		}()
+
+		<-out // tool start
+		cancel()
+		<-done
+		for range out {
+		}
+	})
+
+	t.Run("pending_complete_json_after_start_cancel", func(t *testing.T) {
+		// Cover the pending-args ChunkToolCall TrySend return when the buffered
+		// args are already valid JSON.  Receive start and pending delta, then
+		// cancel so the complete-JSON flush fails.
+		ctx, cancel := context.WithCancel(t.Context())
+		out := make(chan provider.StreamChunk) // unbuffered
+
+		input := "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"arguments\":\"{}\"}}]},\"index\":0}]}\n" +
+			"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"name\":\"f\"}}]},\"index\":0}]}\ndata: [DONE]\n"
+		scanner := sse.NewScanner(strings.NewReader(input))
+
+		done := make(chan struct{})
+		go func() {
+			ParseStream(ctx, scanner, out)
+			close(done)
+		}()
+
+		<-out // tool start
+		<-out // pending args delta
+		cancel()
+		<-done
+		for range out {
+		}
+	})
 }
 
 func TestMapFinishReason(t *testing.T) {
@@ -2363,5 +3013,16 @@ func TestConvertMessages_AssistantReasoningRoundtrip(t *testing.T) {
 	fn := tcs[0]["function"].(map[string]any)
 	if fn["name"] != "do_thing" {
 		t.Errorf("tool call name = %v, want do_thing", fn["name"])
+	}
+}
+
+func TestConvertMessages_ReasoningPolicyCanOmitNonStandardField(t *testing.T) {
+	result := ConvertMessages([]provider.Message{{
+		Role:    provider.RoleAssistant,
+		Content: []provider.Part{{Type: provider.PartReasoning, Text: "think"}},
+	}}, "", false)
+
+	if _, ok := result[0]["reasoning_content"]; ok {
+		t.Fatalf("reasoning_content = %v, want omitted", result[0]["reasoning_content"])
 	}
 }

@@ -62,6 +62,10 @@ type RequestConfig struct {
 	// provider's native wire shape. Empty falls back to the OpenAI-style
 	// reasoning_effort field.
 	ProviderID string
+
+	// IncludeReasoningContent controls serialization of the non-standard
+	// reasoning_content field. Providers must opt in when their API requires it.
+	IncludeReasoningContent bool
 }
 
 // BuildRequest creates a standard OpenAI chat/completions request body.
@@ -86,8 +90,9 @@ func BuildRequest(params provider.GenerateParams, modelID string, streaming bool
 	}
 
 	// Messages. Thinking providers require the real reasoning_content from prior
-	// tool-call turns; ConvertMessages preserves PartReasoning verbatim.
-	body["messages"] = ConvertMessages(params.Messages, params.System)
+	// tool-call turns; ConvertMessages preserves PartReasoning verbatim for the
+	// providers that opt in via IncludeReasoningContent.
+	body["messages"] = ConvertMessages(params.Messages, params.System, cfg.IncludeReasoningContent)
 
 	// Extract structuredOutputs and strictJsonSchema once -- used by both tools and response format.
 	structuredOutputs := true // default true, matching Vercel
@@ -375,8 +380,8 @@ type streamResponse struct {
 			// Reasoning is OpenRouter's normalised reasoning field; other
 			// OpenAI-compatible providers use reasoning_content. Either may carry
 			// the model's thinking text.
-			Reasoning string `json:"reasoning,omitempty"`
-			ToolCalls []struct {
+			Reasoning        string          `json:"reasoning,omitempty"`
+			ToolCalls        []struct {
 				Index    int    `json:"index"`
 				ID       string `json:"id,omitempty"`
 				Type     string `json:"type,omitempty"`
@@ -433,9 +438,10 @@ func ParseStream(ctx context.Context, scanner *sse.Scanner, out chan<- provider.
 	defer close(out)
 	// Track active tool calls by index, accumulating argument fragments.
 	type activeToolCall struct {
-		id   string
-		name string
-		args strings.Builder
+		id      string
+		name    string
+		args    strings.Builder
+		started bool
 	}
 	activeTools := make(map[int]*activeToolCall)
 	var usage provider.Usage
@@ -510,20 +516,23 @@ func ParseStream(ctx context.Context, scanner *sse.Scanner, out chan<- provider.
 		choice := resp.Choices[0]
 		delta := choice.Delta
 
-		// Text content -- handle both string and array [{type:"text",text:"..."}] formats.
-		if text := extractTextContent(delta.Content); text != "" {
-			if !provider.TrySend(ctx, out, provider.StreamChunk{Type: provider.ChunkText, Text: text}) {
+		// Reasoning content -- emitted before text: a delta can carry both
+		// fields at the reasoning→answer transition, and reasoning always
+		// precedes the answer. Prefer reasoning_content (DeepSeek native),
+		// fall back to reasoning (OpenRouter).
+		if delta.ReasoningContent != "" {
+			if !provider.TrySend(ctx, out, provider.StreamChunk{Type: provider.ChunkReasoning, Text: delta.ReasoningContent}) {
+				return
+			}
+		} else if delta.Reasoning != "" {
+			if !provider.TrySend(ctx, out, provider.StreamChunk{Type: provider.ChunkReasoning, Text: delta.Reasoning}) {
 				return
 			}
 		}
 
-		// Reasoning content -- reasoning_content (DeepSeek/OpenAI-compat) or
-		// reasoning (OpenRouter); whichever the provider populated.
-		if reasoning := delta.ReasoningContent; reasoning != "" || delta.Reasoning != "" {
-			if reasoning == "" {
-				reasoning = delta.Reasoning
-			}
-			if !provider.TrySend(ctx, out, provider.StreamChunk{Type: provider.ChunkReasoning, Text: reasoning}) {
+		// Text content -- handle both string and array [{type:"text",text:"..."}] formats.
+		if text := extractTextContent(delta.Content); text != "" {
+			if !provider.TrySend(ctx, out, provider.StreamChunk{Type: provider.ChunkText, Text: text}) {
 				return
 			}
 		}
@@ -558,54 +567,81 @@ func ParseStream(ctx context.Context, scanner *sse.Scanner, out chan<- provider.
 
 		// Tool calls -- item 17: generate fallback ID if provider omits it.
 		for _, tc := range delta.ToolCalls {
-			tcID := tc.ID
-			if tcID == "" && tc.Function.Name != "" {
-				// First chunk for a tool call with no ID -- generate one.
-				if active := activeTools[tc.Index]; active == nil {
-					tcID = generateToolCallID()
-				}
+			active := activeTools[tc.Index]
+			if active == nil {
+				active = &activeToolCall{}
+				activeTools[tc.Index] = active
 			}
 
-			if tcID != "" {
-				activeTools[tc.Index] = &activeToolCall{id: tcID, name: tc.Function.Name}
+			if tc.ID != "" && !active.started {
+				active.id = tc.ID
+			} else if active.id == "" && tc.Function.Name != "" {
+				// First chunk for a tool call with no ID -- generate one.
+				active.id = generateToolCallID()
+			}
+			if tc.Function.Name != "" {
+				active.name = tc.Function.Name
+			}
+
+			if active.id != "" && active.name != "" && !active.started {
 				if !provider.TrySend(ctx, out, provider.StreamChunk{
 					Type:       provider.ChunkToolCallStreamStart,
-					ToolCallID: tcID,
-					ToolName:   tc.Function.Name,
+					ToolCallID: active.id,
+					ToolName:   active.name,
 				}) {
 					return
+				}
+				active.started = true
+
+				if pending := active.args.String(); pending != "" {
+					if !provider.TrySend(ctx, out, provider.StreamChunk{
+						Type:       provider.ChunkToolCallDelta,
+						ToolCallID: active.id,
+						ToolName:   active.name,
+						ToolInput:  pending,
+					}) {
+						return
+					}
+					if json.Valid([]byte(pending)) {
+						if !provider.TrySend(ctx, out, provider.StreamChunk{
+							Type:       provider.ChunkToolCall,
+							ToolCallID: active.id,
+							ToolName:   active.name,
+							ToolInput:  pending,
+						}) {
+							return
+						}
+						active.args.Reset()
+					}
 				}
 			}
 
 			if tc.Function.Arguments != "" {
-				active := activeTools[tc.Index]
-				if active == nil {
-					active = &activeToolCall{}
-					activeTools[tc.Index] = active
-				}
 				active.args.WriteString(tc.Function.Arguments)
 
 				// Emit delta for UI streaming progress.
-				if !provider.TrySend(ctx, out, provider.StreamChunk{
-					Type:       provider.ChunkToolCallDelta,
-					ToolCallID: active.id,
-					ToolName:   active.name,
-					ToolInput:  tc.Function.Arguments,
-				}) {
-					return
-				}
-
-				// Emit ChunkToolCall when accumulated args form valid JSON.
-				if accumulated := active.args.String(); json.Valid([]byte(accumulated)) {
+				if active.started {
 					if !provider.TrySend(ctx, out, provider.StreamChunk{
-						Type:       provider.ChunkToolCall,
+						Type:       provider.ChunkToolCallDelta,
 						ToolCallID: active.id,
 						ToolName:   active.name,
-						ToolInput:  accumulated,
+						ToolInput:  tc.Function.Arguments,
 					}) {
 						return
 					}
-					active.args.Reset()
+
+					// Emit ChunkToolCall when accumulated args form valid JSON.
+					if accumulated := active.args.String(); json.Valid([]byte(accumulated)) {
+						if !provider.TrySend(ctx, out, provider.StreamChunk{
+							Type:       provider.ChunkToolCall,
+							ToolCallID: active.id,
+							ToolName:   active.name,
+							ToolInput:  accumulated,
+						}) {
+							return
+						}
+						active.args.Reset()
+					}
 				}
 			}
 		}
@@ -614,7 +650,7 @@ func ParseStream(ctx context.Context, scanner *sse.Scanner, out chan<- provider.
 		if choice.FinishReason != "" {
 			if choice.FinishReason == "tool_calls" {
 				for _, active := range activeTools {
-					if remaining := active.args.String(); remaining != "" {
+					if remaining := active.args.String(); remaining != "" && active.started {
 						if !provider.TrySend(ctx, out, provider.StreamChunk{
 							Type:       provider.ChunkToolCall,
 							ToolCallID: active.id,
@@ -686,8 +722,8 @@ type chatResponse struct {
 			ReasoningContent string          `json:"reasoning_content,omitempty"`
 			// Reasoning is OpenRouter's normalised reasoning field; other
 			// OpenAI-compatible providers use reasoning_content.
-			Reasoning string `json:"reasoning,omitempty"`
-			ToolCalls []struct {
+			Reasoning        string          `json:"reasoning,omitempty"`
+			ToolCalls        []struct {
 				ID       string `json:"id"`
 				Type     string `json:"type"`
 				Function struct {

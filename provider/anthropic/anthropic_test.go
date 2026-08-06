@@ -10,11 +10,25 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tenjinfactory/goai"
 	"github.com/tenjinfactory/goai/internal/httpc"
 	"github.com/tenjinfactory/goai/provider"
 )
+
+// failReader is an io.ReadCloser that always fails on Read.
+type failReader struct{}
+
+func (f *failReader) Read(_ []byte) (int, error) { return 0, fmt.Errorf("read error") }
+func (f *failReader) Close() error               { return nil }
+
+// failTokenSource is a provider.TokenSource that always returns an error.
+type failTokenSource struct{}
+
+func (f failTokenSource) Token(_ context.Context) (string, error) {
+	return "", fmt.Errorf("token error")
+}
 
 // --- Streaming tests ---
 
@@ -223,6 +237,85 @@ func TestChat_Stream_Reasoning(t *testing.T) {
 	}
 	if chunks[1].Type != provider.ChunkText || chunks[1].Text != "The answer is 42" {
 		t.Errorf("chunks[1] = %+v, want text", chunks[1])
+	}
+}
+
+func TestChat_Stream_RedactedThinking(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, `data: {"type":"message_start","message":{"usage":{"input_tokens":10}}}`+"\n\n")
+		// Redacted thinking arrives as a complete block in content_block_start (no deltas).
+		_, _ = fmt.Fprint(w, `data: {"type":"content_block_start","index":0,"content_block":{"type":"redacted_thinking","data":"encrypted-blob-xyz"}}`+"\n\n")
+		_, _ = fmt.Fprint(w, `data: {"type":"content_block_stop","index":0}`+"\n\n")
+		_, _ = fmt.Fprint(w, `data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}`+"\n\n")
+		_, _ = fmt.Fprint(w, `data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"The answer is 42"}}`+"\n\n")
+		_, _ = fmt.Fprint(w, `data: {"type":"content_block_stop","index":1}`+"\n\n")
+		_, _ = fmt.Fprint(w, `data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":20}}`+"\n\n")
+		_, _ = fmt.Fprint(w, `data: {"type":"message_stop"}`+"\n\n")
+	}))
+	defer server.Close()
+
+	model := Chat("claude-sonnet-4-20250514", WithAPIKey("test-key"), WithBaseURL(server.URL))
+	result, err := model.DoStream(t.Context(), provider.GenerateParams{
+		Messages: []provider.Message{
+			{Role: provider.RoleUser, Content: []provider.Part{{Type: provider.PartText, Text: "think about this"}}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var chunks []provider.StreamChunk
+	for chunk := range result.Stream {
+		chunks = append(chunks, chunk)
+	}
+
+	// The redacted_thinking block must surface as a ChunkReasoning carrying the
+	// encrypted data so it can be replayed on a later turn.
+	var redacted *provider.StreamChunk
+	for i := range chunks {
+		if chunks[i].Type == provider.ChunkReasoning {
+			redacted = &chunks[i]
+			break
+		}
+	}
+	if redacted == nil {
+		t.Fatalf("expected a reasoning chunk for redacted thinking, got %+v", chunks)
+	}
+	if redacted.Text != "" {
+		t.Errorf("redacted reasoning chunk text = %q, want empty", redacted.Text)
+	}
+	if data, _ := redacted.Metadata["redactedData"].(string); data != "encrypted-blob-xyz" {
+		t.Errorf("redactedData = %v, want encrypted-blob-xyz", redacted.Metadata["redactedData"])
+	}
+}
+
+func TestParseSSE_RedactedThinking_ContextCancelled(t *testing.T) {
+	// With a cancelled context and an unbuffered channel that has no reader,
+	// TrySend must take the ctx.Done() branch and parseSSE must return without
+	// blocking. Covers the cancellation path of the redacted_thinking case.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	out := make(chan provider.StreamChunk)
+	body := strings.NewReader(`data: {"type":"content_block_start","index":0,"content_block":{"type":"redacted_thinking","data":"encrypted-blob"}}` + "\n\n")
+
+	done := make(chan struct{})
+	go func() {
+		parseSSE(ctx, body, out, false)
+		close(done)
+	}()
+
+	// With no reader, the unbuffered send is never ready, so TrySend must take
+	// the cancelled-ctx branch and parseSSE must return (and close out).
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("parseSSE did not return after context cancellation")
+	}
+
+	// out is closed now; draining must complete without yielding a chunk.
+	for chunk := range out {
+		t.Errorf("expected no chunk after cancellation, got %+v", chunk)
 	}
 }
 
@@ -472,6 +565,115 @@ func TestBuildRequest_SystemCacheControl(t *testing.T) {
 	if cc["type"] != "ephemeral" {
 		t.Errorf("cache_control = %v, want ephemeral", cc)
 	}
+	if _, hasTTL := cc["ttl"]; hasTTL {
+		t.Errorf("cache_control should omit ttl by default, got %v", cc)
+	}
+}
+
+func TestBuildRequest_SystemCacheControlTTL(t *testing.T) {
+	m := &chatModel{id: "claude-sonnet-4-20250514", opts: options{baseURL: defaultBaseURL}}
+	body := m.buildRequest(provider.GenerateParams{
+		System: "You are helpful.",
+		Messages: []provider.Message{
+			{Role: provider.RoleUser, Content: []provider.Part{{Type: provider.PartText, Text: "hi"}}},
+		},
+		PromptCaching: true,
+		CacheTTL:      "1h",
+	}, true)
+
+	system := body["system"].([]map[string]any)
+	cc, _ := system[0]["cache_control"].(map[string]any)
+	if cc["type"] != "ephemeral" {
+		t.Errorf("cache_control.type = %v, want ephemeral", cc["type"])
+	}
+	if cc["ttl"] != "1h" {
+		t.Errorf("cache_control.ttl = %v, want 1h", cc["ttl"])
+	}
+}
+
+// CacheTTL must not leak into the request when caching is off.
+func TestBuildRequest_CacheTTLWithoutPromptCaching(t *testing.T) {
+	m := &chatModel{id: "claude-sonnet-4-20250514", opts: options{baseURL: defaultBaseURL}}
+	body := m.buildRequest(provider.GenerateParams{
+		System: "You are helpful.",
+		Messages: []provider.Message{
+			{Role: provider.RoleUser, Content: []provider.Part{{Type: provider.PartText, Text: "hi"}}},
+		},
+		CacheTTL: "1h",
+	}, true)
+
+	system := body["system"].([]map[string]any)
+	if _, has := system[0]["cache_control"]; has {
+		t.Errorf("cache_control set without PromptCaching: %v", system[0])
+	}
+}
+
+func TestConvertMessages_PartLevelCacheTTL(t *testing.T) {
+	msgs := convertMessages([]provider.Message{
+		{
+			Role:    provider.RoleUser,
+			Content: []provider.Part{{Type: provider.PartText, Text: "hi", CacheControl: "ephemeral", CacheControlTTL: "1h"}},
+		},
+	})
+
+	content := msgs[0]["content"].([]map[string]any)
+	cc := content[0]["cache_control"].(map[string]any)
+	if cc["type"] != "ephemeral" {
+		t.Errorf("cache_control.type = %v, want ephemeral", cc["type"])
+	}
+	if cc["ttl"] != "1h" {
+		t.Errorf("cache_control.ttl = %v, want 1h", cc["ttl"])
+	}
+
+	// Empty TTL must omit the ttl key (default 5m behavior preserved).
+	msgs = convertMessages([]provider.Message{
+		{
+			Role:    provider.RoleUser,
+			Content: []provider.Part{{Type: provider.PartText, Text: "hi", CacheControl: "ephemeral"}},
+		},
+	})
+	cc = msgs[0]["content"].([]map[string]any)[0]["cache_control"].(map[string]any)
+	if _, hasTTL := cc["ttl"]; hasTTL {
+		t.Errorf("empty TTL should omit ttl key, got %v", cc)
+	}
+}
+
+// A message-level breakpoint carries its own marker, so a part-level TTL on a
+// part that has no part-level CacheControl must not alter it.
+func TestConvertMessages_MessageLevelCacheControlIgnoresPartTTL(t *testing.T) {
+	msgs := convertMessages([]provider.Message{
+		{
+			Role: provider.RoleUser,
+			Content: []provider.Part{
+				{Type: provider.PartText, Text: "hi", CacheControlTTL: "1h"},
+			},
+			ProviderOptions: map[string]any{
+				"anthropic": map[string]any{
+					"cacheControl": map[string]any{"type": "ephemeral"},
+				},
+			},
+		},
+	})
+
+	cc := msgs[0]["content"].([]map[string]any)[0]["cache_control"].(map[string]any)
+	if cc["type"] != "ephemeral" {
+		t.Errorf("cache_control.type = %v, want ephemeral", cc["type"])
+	}
+	if _, hasTTL := cc["ttl"]; hasTTL {
+		t.Errorf("message-level marker must not gain a part TTL, got %v", cc)
+	}
+}
+
+func TestEphemeralCacheControl(t *testing.T) {
+	if cc := ephemeralCacheControl(""); cc["type"] != "ephemeral" || len(cc) != 1 {
+		t.Errorf("ephemeralCacheControl(\"\") = %v, want {type:ephemeral} only", cc)
+	}
+	for _, ttl := range []string{"5m", "1h"} {
+		cc := ephemeralCacheControl(ttl)
+		if cc["type"] != "ephemeral" || cc["ttl"] != ttl {
+			t.Errorf("ephemeralCacheControl(%q) = %v", ttl, cc)
+		}
+	}
 }
 
 func TestBuildRequest_Tools(t *testing.T) {
@@ -560,6 +762,60 @@ func TestBuildRequest_ToolChoice(t *testing.T) {
 	}, false)
 	if body["tool_choice"] != nil {
 		t.Errorf("tool_choice(none) = %v, want nil", body["tool_choice"])
+	}
+}
+
+// Native structured output must be sent as output_config.format; the top-level
+// output_format field is deprecated and rejected by the API. This exercises the
+// full native path (injectNativeOutputFormat -> buildRequest).
+func TestBuildRequest_NativeOutputFormat(t *testing.T) {
+	m := &chatModel{id: "claude-sonnet-4-6", opts: options{baseURL: defaultBaseURL}}
+
+	schema := json.RawMessage(`{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"],"additionalProperties":false}`)
+	params := provider.GenerateParams{
+		Messages:       []provider.Message{{Role: provider.RoleUser, Content: []provider.Part{{Type: provider.PartText, Text: "hi"}}}},
+		ResponseFormat: &provider.ResponseFormat{Schema: schema},
+		ProviderOptions: map[string]any{
+			"structuredOutputMode": "outputFormat",
+			"effort":               "high",
+		},
+	}
+
+	if !m.useNativeOutputFormat(params) {
+		t.Fatal("useNativeOutputFormat = false, want true for structuredOutputMode=outputFormat")
+	}
+	params = injectNativeOutputFormat(params)
+	body := m.buildRequest(params, false)
+
+	// The deprecated top-level field must not be present.
+	if _, ok := body["output_format"]; ok {
+		t.Errorf("body has top-level output_format = %v, want it nested under output_config.format", body["output_format"])
+	}
+
+	oc, ok := body["output_config"].(map[string]any)
+	if !ok {
+		t.Fatalf("output_config = %v, want map", body["output_config"])
+	}
+
+	// effort and format coexist in the same output_config object.
+	if oc["effort"] != "high" {
+		t.Errorf("output_config.effort = %v, want high", oc["effort"])
+	}
+
+	format, ok := oc["format"].(map[string]any)
+	if !ok {
+		t.Fatalf("output_config.format = %v, want map", oc["format"])
+	}
+	if format["type"] != "json_schema" {
+		t.Errorf("output_config.format.type = %v, want json_schema", format["type"])
+	}
+	got, _ := json.Marshal(format["schema"])
+	var want, gotNorm any
+	_ = json.Unmarshal(schema, &want)
+	_ = json.Unmarshal(got, &gotNorm)
+	wantJSON, _ := json.Marshal(want)
+	if string(got) != string(wantJSON) {
+		t.Errorf("output_config.format.schema = %s, want %s", got, wantJSON)
 	}
 }
 
@@ -682,6 +938,38 @@ func TestConvertMessages_ReasoningWithoutSignature(t *testing.T) {
 	}
 }
 
+func TestConvertMessages_EmptySignedReasoning(t *testing.T) {
+	msgs := convertMessages([]provider.Message{
+		{Role: provider.RoleAssistant, Content: []provider.Part{
+			{Type: provider.PartReasoning, ProviderOptions: map[string]any{"signature": "sig-omitted"}},
+			{Type: provider.PartText, Text: "answer"},
+		}},
+	})
+
+	content := msgs[0]["content"].([]map[string]any)
+	if len(content) != 2 {
+		t.Fatalf("content = %#v, want omitted thinking block and text", content)
+	}
+	if content[0]["type"] != "thinking" || content[0]["thinking"] != "" || content[0]["signature"] != "sig-omitted" {
+		t.Fatalf("thinking block = %#v, want unchanged empty signed thinking", content[0])
+	}
+}
+
+func TestConvertMessages_SkipsEmptyAndMergesSameRole(t *testing.T) {
+	msgs := convertMessages([]provider.Message{
+		{Role: provider.RoleAssistant, Content: []provider.Part{{Type: provider.PartReasoning}}},
+		{Role: provider.RoleAssistant, Content: []provider.Part{{Type: provider.PartText, Text: "one"}}},
+		{Role: provider.RoleAssistant, Content: []provider.Part{{Type: provider.PartText, Text: "two"}}},
+	})
+	if len(msgs) != 1 {
+		t.Fatalf("messages = %#v, want one merged user message", msgs)
+	}
+	content := msgs[0]["content"].([]map[string]any)
+	if len(content) != 2 {
+		t.Fatalf("content = %#v, want two text blocks", content)
+	}
+}
+
 func TestConvertMessages_CacheControl(t *testing.T) {
 	// Part-level cache control.
 	msgs := convertMessages([]provider.Message{
@@ -759,6 +1047,372 @@ func TestConvertMessages_File(t *testing.T) {
 	source, _ := content[0]["source"].(map[string]any)
 	if source["media_type"] != "application/pdf" {
 		t.Errorf("source.media_type = %v, want application/pdf", source["media_type"])
+	}
+}
+
+func TestConvertMessages_FileRemoteRef(t *testing.T) {
+	msgs := convertMessages([]provider.Message{
+		{Role: provider.RoleUser, Content: []provider.Part{
+			{Type: provider.PartFile, RemoteRef: &provider.RemoteFileRef{ID: "file_abc123"}},
+		}},
+	})
+
+	content := msgs[0]["content"].([]map[string]any)
+	if content[0]["type"] != "document" {
+		t.Errorf("type = %v, want document", content[0]["type"])
+	}
+	source, _ := content[0]["source"].(map[string]any)
+	if source["type"] != "file" {
+		t.Errorf("source.type = %v, want file", source["type"])
+	}
+	if source["file_id"] != "file_abc123" {
+		t.Errorf("source.file_id = %v, want file_abc123", source["file_id"])
+	}
+}
+
+func TestConvertMessages_FileRemoteRefWithCacheControl(t *testing.T) {
+	msgs := convertMessages([]provider.Message{
+		{Role: provider.RoleUser, Content: []provider.Part{
+			{Type: provider.PartFile, RemoteRef: &provider.RemoteFileRef{ID: "file_xyz"}, CacheControl: "ephemeral"},
+		}},
+	})
+
+	content := msgs[0]["content"].([]map[string]any)
+	if content[0]["type"] != "document" {
+		t.Errorf("type = %v, want document", content[0]["type"])
+	}
+	if _, ok := content[0]["cache_control"]; !ok {
+		t.Error("expected cache_control")
+	}
+}
+
+func TestHasRemoteRef(t *testing.T) {
+	if hasRemoteRef(nil) {
+		t.Error("nil messages should return false")
+	}
+	if hasRemoteRef([]provider.Message{}) {
+		t.Error("empty messages should return false")
+	}
+	if hasRemoteRef([]provider.Message{
+		{Role: provider.RoleUser, Content: []provider.Part{
+			{Type: provider.PartText, Text: "hello"},
+		}},
+	}) {
+		t.Error("messages without RemoteRef should return false")
+	}
+	if !hasRemoteRef([]provider.Message{
+		{Role: provider.RoleUser, Content: []provider.Part{
+			{Type: provider.PartFile, RemoteRef: &provider.RemoteFileRef{ID: "file_1"}},
+		}},
+	}) {
+		t.Error("messages with RemoteRef should return true")
+	}
+}
+
+func TestChat_FileUploader(t *testing.T) {
+	model := Chat("claude-sonnet-4-20250514", WithAPIKey("test-key"))
+	uploader, ok := model.(provider.FileUploadCapableModel)
+	if !ok {
+		t.Fatal("chatModel should implement FileUploadCapableModel")
+	}
+	if uploader.FileUploader() == nil {
+		t.Error("FileUploader() should return non-nil")
+	}
+}
+
+func TestFileUploader_UploadFile(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/files" {
+			t.Errorf("path = %q, want /v1/files", r.URL.Path)
+		}
+		if r.Method != "POST" {
+			t.Errorf("method = %q, want POST", r.Method)
+		}
+		if r.Header.Get("x-api-key") != "test-key" {
+			t.Errorf("x-api-key = %q", r.Header.Get("x-api-key"))
+		}
+		if r.Header.Get("anthropic-version") != apiVersion {
+			t.Errorf("anthropic-version = %q", r.Header.Get("anthropic-version"))
+		}
+		if r.Header.Get("anthropic-beta") != filesBetaHeader {
+			t.Errorf("anthropic-beta = %q, want %q", r.Header.Get("anthropic-beta"), filesBetaHeader)
+		}
+		ct := r.Header.Get("Content-Type")
+		if !strings.Contains(ct, "multipart/form-data") {
+			t.Errorf("Content-Type = %q, want multipart/form-data", ct)
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"id":"file_xyz789","type":"file","bytes":123,"created_at":1234567890,"filename":"test.pdf","purpose":"assistants"}`)
+	}))
+	defer server.Close()
+
+	model := Chat("claude-sonnet-4-20250514", WithAPIKey("test-key"), WithBaseURL(server.URL))
+	uploader := model.(provider.FileUploadCapableModel).FileUploader()
+
+	ref, err := uploader.UploadFile(t.Context(), provider.FileUpload{
+		Reader:    strings.NewReader("fake-pdf-content"),
+		Filename:  "test.pdf",
+		MediaType: "application/pdf",
+		Purpose:   "assistants",
+	})
+	if err != nil {
+		t.Fatalf("UploadFile error: %v", err)
+	}
+	if ref.ID != "file_xyz789" {
+		t.Errorf("ref.ID = %q, want file_xyz789", ref.ID)
+	}
+	if ref.Filename != "test.pdf" {
+		t.Errorf("ref.Filename = %q", ref.Filename)
+	}
+	if ref.MediaType != "application/pdf" {
+		t.Errorf("ref.MediaType = %q", ref.MediaType)
+	}
+	if ref.Provider != "anthropic" {
+		t.Errorf("ref.Provider = %q", ref.Provider)
+	}
+	if len(ref.Data) == 0 {
+		t.Error("ref.Data should contain file bytes")
+	}
+}
+
+func TestFileUploader_UploadFile_HTTPError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = fmt.Fprint(w, `{"error":{"message":"bad request"}}`)
+	}))
+	defer server.Close()
+
+	model := Chat("claude-sonnet-4-20250514", WithAPIKey("test-key"), WithBaseURL(server.URL))
+	uploader := model.(provider.FileUploadCapableModel).FileUploader()
+
+	_, err := uploader.UploadFile(t.Context(), provider.FileUpload{
+		Reader:    strings.NewReader("data"),
+		Filename:  "test.pdf",
+		MediaType: "application/pdf",
+	})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestFileUploader_DeleteFile(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/files/file-to-delete" {
+			t.Errorf("path = %q, want /v1/files/file-to-delete", r.URL.Path)
+		}
+		if r.Method != "DELETE" {
+			t.Errorf("method = %q, want DELETE", r.Method)
+		}
+		if r.Header.Get("x-api-key") != "test-key" {
+			t.Errorf("x-api-key = %q", r.Header.Get("x-api-key"))
+		}
+		if r.Header.Get("anthropic-beta") != filesBetaHeader {
+			t.Errorf("anthropic-beta = %q", r.Header.Get("anthropic-beta"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"id":"file-to-delete","type":"file","deleted":true}`)
+	}))
+	defer server.Close()
+
+	model := Chat("claude-sonnet-4-20250514", WithAPIKey("test-key"), WithBaseURL(server.URL))
+	uploader := model.(provider.FileUploadCapableModel).FileUploader()
+
+	err := uploader.DeleteFile(t.Context(), provider.RemoteFileRef{ID: "file-to-delete"})
+	if err != nil {
+		t.Fatalf("DeleteFile error: %v", err)
+	}
+}
+
+func TestFileUploader_DeleteFile_HTTPError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = fmt.Fprint(w, `{"error":{"message":"file not found"}}`)
+	}))
+	defer server.Close()
+
+	model := Chat("claude-sonnet-4-20250514", WithAPIKey("test-key"), WithBaseURL(server.URL))
+	uploader := model.(provider.FileUploadCapableModel).FileUploader()
+
+	err := uploader.DeleteFile(t.Context(), provider.RemoteFileRef{ID: "nonexistent"})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestFileUploader_UploadFile_EmptyMediaType_Anthropic(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"id":"file_mediatype","type":"file","bytes":3,"created_at":1234567890,"filename":"test.bin","purpose":"assistants"}`)
+	}))
+	defer server.Close()
+
+	model := Chat("claude-sonnet-4-20250514", WithAPIKey("test-key"), WithBaseURL(server.URL))
+	uploader := model.(provider.FileUploadCapableModel).FileUploader()
+
+	ref, err := uploader.UploadFile(t.Context(), provider.FileUpload{
+		Reader:   strings.NewReader("abc"),
+		Filename: "test.bin",
+	})
+	if err != nil {
+		t.Fatalf("UploadFile error: %v", err)
+	}
+	if ref.ID != "file_mediatype" {
+		t.Errorf("ref.ID = %q", ref.ID)
+	}
+	if ref.MediaType == "" {
+		t.Error("MediaType should be detected from content")
+	}
+}
+
+func TestFileUploader_UploadFile_InvalidJSON_Anthropic(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `not-json`)
+	}))
+	defer server.Close()
+
+	model := Chat("claude-sonnet-4-20250514", WithAPIKey("test-key"), WithBaseURL(server.URL))
+	uploader := model.(provider.FileUploadCapableModel).FileUploader()
+
+	_, err := uploader.UploadFile(t.Context(), provider.FileUpload{
+		Reader:    strings.NewReader("data"),
+		Filename:  "test.txt",
+		MediaType: "text/plain",
+	})
+	if err == nil {
+		t.Fatal("expected error for invalid JSON response")
+	}
+}
+
+func TestFileUploader_UploadFile_ReadError_Anthropic(t *testing.T) {
+	model := Chat("claude-sonnet-4-20250514", WithAPIKey("test-key"))
+	uploader := model.(provider.FileUploadCapableModel).FileUploader()
+
+	_, err := uploader.UploadFile(t.Context(), provider.FileUpload{
+		Reader:    &failReader{},
+		Filename:  "test.txt",
+		MediaType: "text/plain",
+	})
+	if err == nil {
+		t.Fatal("expected error for failing reader")
+	}
+}
+
+func TestFileUploader_UploadFile_TokenError_Anthropic(t *testing.T) {
+	model := Chat("claude-sonnet-4-20250514", WithTokenSource(failTokenSource{}))
+	uploader := model.(provider.FileUploadCapableModel).FileUploader()
+
+	_, err := uploader.UploadFile(t.Context(), provider.FileUpload{
+		Reader:    strings.NewReader("data"),
+		Filename:  "test.txt",
+		MediaType: "text/plain",
+	})
+	if err == nil {
+		t.Fatal("expected error for token failure")
+	}
+}
+
+func TestFileUploader_UploadFile_Headers_Anthropic(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Custom") != "value" {
+			t.Errorf("X-Custom = %q", r.Header.Get("X-Custom"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"id":"file_headers","type":"file","bytes":3,"created_at":1234567890,"filename":"test.txt","purpose":"assistants"}`)
+	}))
+	defer server.Close()
+
+	model := Chat("claude-sonnet-4-20250514", WithAPIKey("test-key"), WithBaseURL(server.URL), WithHeaders(map[string]string{"X-Custom": "value"}))
+	uploader := model.(provider.FileUploadCapableModel).FileUploader()
+
+	ref, err := uploader.UploadFile(t.Context(), provider.FileUpload{
+		Reader:    strings.NewReader("abc"),
+		Filename:  "test.txt",
+		MediaType: "text/plain",
+	})
+	if err != nil {
+		t.Fatalf("UploadFile error: %v", err)
+	}
+	if ref.ID != "file_headers" {
+		t.Errorf("ref.ID = %q", ref.ID)
+	}
+}
+
+func TestFileUploader_UploadFile_HTTPClientError_Anthropic(t *testing.T) {
+	model := Chat("claude-sonnet-4-20250514", WithAPIKey("test-key"), WithBaseURL("http://127.0.0.1:1"))
+	uploader := model.(provider.FileUploadCapableModel).FileUploader()
+
+	_, err := uploader.UploadFile(t.Context(), provider.FileUpload{
+		Reader:    strings.NewReader("data"),
+		Filename:  "test.txt",
+		MediaType: "text/plain",
+	})
+	if err == nil {
+		t.Fatal("expected error for connection refused")
+	}
+}
+
+func TestFileUploader_DeleteFile_TokenError_Anthropic(t *testing.T) {
+	model := Chat("claude-sonnet-4-20250514", WithTokenSource(failTokenSource{}))
+	uploader := model.(provider.FileUploadCapableModel).FileUploader()
+
+	err := uploader.DeleteFile(t.Context(), provider.RemoteFileRef{ID: "file-xyz"})
+	if err == nil {
+		t.Fatal("expected error for token failure")
+	}
+}
+
+func TestFileUploader_DeleteFile_HTTPClientError_Anthropic(t *testing.T) {
+	model := Chat("claude-sonnet-4-20250514", WithAPIKey("test-key"), WithBaseURL("http://127.0.0.1:1"))
+	uploader := model.(provider.FileUploadCapableModel).FileUploader()
+
+	err := uploader.DeleteFile(t.Context(), provider.RemoteFileRef{ID: "file-xyz"})
+	if err == nil {
+		t.Fatal("expected error for connection refused")
+	}
+}
+
+func TestFileUploader_DeleteFile_Headers_Anthropic(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Custom") != "value" {
+			t.Errorf("X-Custom = %q", r.Header.Get("X-Custom"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"id":"file-to-delete","type":"file","deleted":true}`)
+	}))
+	defer server.Close()
+
+	model := Chat("claude-sonnet-4-20250514", WithAPIKey("test-key"), WithBaseURL(server.URL), WithHeaders(map[string]string{"X-Custom": "value"}))
+	uploader := model.(provider.FileUploadCapableModel).FileUploader()
+
+	err := uploader.DeleteFile(t.Context(), provider.RemoteFileRef{ID: "file-to-delete"})
+	if err != nil {
+		t.Fatalf("DeleteFile error: %v", err)
+	}
+}
+
+func TestFileUploader_UploadFile_InvalidURL_Anthropic(t *testing.T) {
+	model := Chat("claude-sonnet-4-20250514", WithAPIKey("test-key"), WithBaseURL("://"))
+	uploader := model.(provider.FileUploadCapableModel).FileUploader()
+
+	_, err := uploader.UploadFile(t.Context(), provider.FileUpload{
+		Reader:    strings.NewReader("data"),
+		Filename:  "test.txt",
+		MediaType: "text/plain",
+	})
+	if err == nil {
+		t.Fatal("expected error for invalid URL")
+	}
+}
+
+func TestFileUploader_DeleteFile_InvalidURL_Anthropic(t *testing.T) {
+	model := Chat("claude-sonnet-4-20250514", WithAPIKey("test-key"), WithBaseURL("://"))
+	uploader := model.(provider.FileUploadCapableModel).FileUploader()
+
+	err := uploader.DeleteFile(t.Context(), provider.RemoteFileRef{ID: "file-xyz"})
+	if err == nil {
+		t.Fatal("expected error for invalid URL")
 	}
 }
 
@@ -903,6 +1557,9 @@ func TestCapabilities(t *testing.T) {
 	if !caps.Attachment {
 		t.Error("expected Attachment=true")
 	}
+	if !caps.FileUpload {
+		t.Error("expected FileUpload=true")
+	}
 	if !caps.InputModalities.PDF {
 		t.Error("expected InputModalities.PDF=true")
 	}
@@ -1009,6 +1666,27 @@ func TestBuildRequest_ThinkingAdaptive(t *testing.T) {
 	}
 	if _, hasBudget := thinking["budget_tokens"]; hasBudget {
 		t.Error("adaptive thinking should not have budget_tokens")
+	}
+}
+
+func TestBuildRequest_ThinkingAdaptiveDisplay(t *testing.T) {
+	m := &chatModel{id: "claude-opus-4-8", opts: options{baseURL: defaultBaseURL}}
+	body := m.buildRequest(provider.GenerateParams{
+		Messages: []provider.Message{{Role: provider.RoleUser, Content: []provider.Part{{Type: provider.PartText, Text: "hi"}}}},
+		ProviderOptions: map[string]any{
+			"thinking": map[string]any{"type": "adaptive", "display": "summarized"},
+		},
+	}, true)
+
+	thinking, ok := body["thinking"].(map[string]any)
+	if !ok {
+		t.Fatal("thinking not in request body")
+	}
+	if thinking["type"] != "adaptive" {
+		t.Errorf("thinking.type = %v, want adaptive", thinking["type"])
+	}
+	if thinking["display"] != "summarized" {
+		t.Errorf("thinking.display = %v, want summarized", thinking["display"])
 	}
 }
 
@@ -1830,14 +2508,21 @@ func TestDoStream_NativeOutputFormat(t *testing.T) {
 		var req map[string]any
 		_ = json.Unmarshal(body, &req)
 
-		// Verify output_format is passed through (via ProviderOptions injection).
-		if of, ok := req["output_format"]; !ok {
-			t.Errorf("expected output_format in request, got none")
-		} else {
-			ofm := of.(map[string]any)
-			if ofm["type"] != "json_schema" {
-				t.Errorf("output_format.type = %v, want json_schema", ofm["type"])
-			}
+		// Verify the schema is sent as output_config.format, not the deprecated
+		// top-level output_format. Non-fatal assertions only: t.Fatal/panic in
+		// this handler goroutine would reset the connection (client EOF).
+		if _, ok := req["output_format"]; ok {
+			t.Error("deprecated top-level output_format present in request")
+		}
+		oc, _ := req["output_config"].(map[string]any)
+		if oc == nil {
+			t.Error("output_config not present in request")
+		}
+		of, _ := oc["format"].(map[string]any)
+		if of == nil {
+			t.Error("output_config.format not present in request")
+		} else if of["type"] != "json_schema" {
+			t.Errorf("output_config.format.type = %v, want json_schema", of["type"])
 		}
 
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -3087,5 +3772,51 @@ func TestConvertMessages_ServerToolResultBlock(t *testing.T) {
 				t.Errorf("orphan tool_result injected for server tool srvtoolu_abc in msg[%d]: %+v", i, p)
 			}
 		}
+	}
+}
+
+// End-to-end: the configured TTL must reach the wire on both the system block
+// and the message breakpoint, and the 1h TTL must not require a beta header.
+func TestDoGenerate_CacheTTLOnWire(t *testing.T) {
+	var req map[string]any
+	var betaHeader string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		betaHeader = r.Header.Get("anthropic-beta")
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &req)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"id":"msg_1","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
+	}))
+	defer server.Close()
+
+	model := Chat("claude-sonnet-4-20250514", WithAPIKey("k"), WithBaseURL(server.URL))
+	_, err := model.DoGenerate(t.Context(), provider.GenerateParams{
+		System: "You are helpful.",
+		Messages: []provider.Message{
+			{Role: provider.RoleUser, Content: []provider.Part{
+				{Type: provider.PartText, Text: "hi", CacheControl: "ephemeral", CacheControlTTL: "1h"},
+			}},
+		},
+		PromptCaching: true,
+		CacheTTL:      "1h",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	system := req["system"].([]any)[0].(map[string]any)
+	if cc := system["cache_control"].(map[string]any); cc["ttl"] != "1h" {
+		t.Errorf("system cache_control = %v, want ttl 1h", cc)
+	}
+
+	msg := req["messages"].([]any)[0].(map[string]any)
+	part := msg["content"].([]any)[0].(map[string]any)
+	if cc := part["cache_control"].(map[string]any); cc["ttl"] != "1h" {
+		t.Errorf("part cache_control = %v, want ttl 1h", cc)
+	}
+
+	// 1h is GA -- it must not add a beta opt-in.
+	if betaHeader != betaFeatures {
+		t.Errorf("anthropic-beta = %q, want %q (1h TTL is GA)", betaHeader, betaFeatures)
 	}
 }

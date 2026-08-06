@@ -10,7 +10,11 @@ import (
 // The system prompt is prepended as the first message if non-empty.
 // Orphan tool-calls (no matching result) are patched before conversion so
 // all OpenAI-compat providers avoid the 400 a dangling tool_calls causes.
-func ConvertMessages(msgs []provider.Message, system string) []map[string]any {
+func ConvertMessages(msgs []provider.Message, system string, includeReasoningContent ...bool) []map[string]any {
+	includeReasoning := true
+	if len(includeReasoningContent) > 0 {
+		includeReasoning = includeReasoningContent[0]
+	}
 	msgs = provider.EnsureToolResultPairing(msgs)
 	result := make([]map[string]any, 0, len(msgs)+1)
 
@@ -49,6 +53,7 @@ func ConvertMessages(msgs []provider.Message, system string) []map[string]any {
 		var textParts []string
 		var reasoningParts []string
 		var hasImage bool
+		var hasFile bool
 
 		for _, part := range msg.Content {
 			switch part.Type {
@@ -60,6 +65,8 @@ func ConvertMessages(msgs []provider.Message, system string) []map[string]any {
 				}
 			case provider.PartImage:
 				hasImage = true
+			case provider.PartFile:
+				hasFile = true
 			case provider.PartToolCall:
 				// Use raw ToolInput bytes directly -- they are already JSON.
 				args := string(part.ToolInput)
@@ -74,8 +81,8 @@ func ConvertMessages(msgs []provider.Message, system string) []map[string]any {
 			}
 		}
 
-		// If message has images, use content array format.
-		if hasImage && msg.Role == provider.RoleUser {
+		// If message has images or files, use content array format.
+		if (hasImage || hasFile) && msg.Role == provider.RoleUser {
 			var contentArr []map[string]any
 			for _, part := range msg.Content {
 				switch part.Type {
@@ -98,9 +105,18 @@ func ConvertMessages(msgs []provider.Message, system string) []map[string]any {
 						"type":      "image_url",
 						"image_url": imgURL,
 					})
+				case provider.PartFile:
+					if item, ok := filePartToContent(part); ok {
+						contentArr = append(contentArr, item)
+					}
 				}
 			}
-			m["content"] = contentArr
+			if len(contentArr) == 0 {
+				// Every part was dropped: keep the message valid.
+				m["content"] = ""
+			} else {
+				m["content"] = contentArr
+			}
 			result = append(result, m)
 			continue
 		}
@@ -108,7 +124,7 @@ func ConvertMessages(msgs []provider.Message, system string) []map[string]any {
 		if len(textParts) > 0 {
 			m["content"] = joinText(textParts)
 		}
-		if len(reasoningParts) > 0 {
+		if includeReasoning && len(reasoningParts) > 0 {
 			m["reasoning_content"] = joinText(reasoningParts)
 		}
 		if len(toolCalls) > 0 {
@@ -135,4 +151,84 @@ func partsToText(parts []provider.Part) string {
 
 func joinText(parts []string) string {
 	return strings.Join(parts, "\n")
+}
+
+// filePartToContent converts a PartFile to an OpenAI content item using the
+// chat completions shapes that OpenAI and compat gateways (OpenRouter et al.)
+// accept: PDFs become a "file" part (inline data URL, or the plain URL for
+// remote files) and audio becomes an "input_audio" part. Anything else has no
+// wire representation and is omitted (ok=false) — inlining raw base64 as text
+// only feeds the model garbage.
+func filePartToContent(part provider.Part) (map[string]any, bool) {
+	mediaType := part.MediaType
+	fileData := "" // what goes in file.file_data: a data URL or a plain URL
+	payload := ""  // bare base64 for input_audio
+
+	switch {
+	case part.RemoteRef != nil && len(part.RemoteRef.Data) > 0:
+		if mediaType == "" {
+			mediaType = part.RemoteRef.MediaType
+		}
+		payload = string(part.RemoteRef.Data)
+		fileData = "data:" + mediaType + ";base64," + payload
+	case strings.HasPrefix(part.URL, "data:"):
+		rest := part.URL[5:]
+		if i := strings.Index(rest, ";base64,"); i >= 0 {
+			if mediaType == "" {
+				mediaType = rest[:i]
+			}
+			payload = rest[i+len(";base64,"):]
+		}
+		fileData = "data:" + mediaType + ";base64," + payload
+	case part.URL != "":
+		// Remote URL: usable for the "file" part (gateways fetch it), never
+		// for input_audio (audio must be base64 inline).
+		fileData = part.URL
+	}
+
+	if mediaType == "application/pdf" && fileData != "" {
+		filename := part.Filename
+		if filename == "" {
+			filename = "document.pdf"
+		}
+		return map[string]any{
+			"type": "file",
+			"file": map[string]any{
+				"filename":  filename,
+				"file_data": fileData,
+			},
+		}, true
+	}
+	if format, ok := audioFormat(mediaType); ok && payload != "" {
+		return map[string]any{
+			"type": "input_audio",
+			"input_audio": map[string]any{
+				"data":   payload,
+				"format": format,
+			},
+		}, true
+	}
+	return nil, false
+}
+
+// audioFormat maps an audio media type to the input_audio format
+// identifier (wav, mp3, aiff, aac, ogg, flac, m4a).
+func audioFormat(mediaType string) (string, bool) {
+	switch mediaType {
+	case "audio/wav", "audio/wave", "audio/x-wav":
+		return "wav", true
+	case "audio/mp3", "audio/mpeg":
+		return "mp3", true
+	case "audio/aiff", "audio/x-aiff":
+		return "aiff", true
+	case "audio/aac":
+		return "aac", true
+	case "audio/ogg", "application/ogg":
+		return "ogg", true
+	case "audio/flac", "audio/x-flac":
+		return "flac", true
+	case "audio/mp4", "audio/x-m4a":
+		return "m4a", true
+	}
+	return "", false
 }
