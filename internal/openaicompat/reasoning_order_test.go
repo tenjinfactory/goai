@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zendev-sh/goai/internal/sse"
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai/internal/sse"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 // A single SSE delta can carry both reasoning_content and content at the

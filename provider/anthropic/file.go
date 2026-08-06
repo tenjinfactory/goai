@@ -10,8 +10,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/zendev-sh/goai"
-	"github.com/zendev-sh/goai/provider"
+	"github.com/tenjinfactory/goai"
+	"github.com/tenjinfactory/goai/provider"
 )
 
 const filesBetaHeader = "files-2024-09-04"
